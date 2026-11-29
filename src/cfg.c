@@ -298,7 +298,7 @@ static void pin_blocks(ControlFlowGraph *cfg, AsmNode *head) {
 //   - cfg: Control Flow Graph to export
 // ===================================================================
 void export_cfg_to_dot(const char *filename, ControlFlowGraph *cfg) {
-    FILE *fp = fopen(filename, "w");
+    FILE *fp = v32opt_fopen_out(filename, "w");
     if (!fp) return;
 
     fprintf(fp, "digraph Vircon32_CFG {\n");

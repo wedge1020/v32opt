@@ -1,5 +1,44 @@
 #include <stdarg.h>
+#include <sys/stat.h>
+#ifdef _WIN32
+#include <direct.h>
+#define v32opt_mkdir1(d)  _mkdir (d)
+#else
+#include <sys/types.h>
+#define v32opt_mkdir1(d)  mkdir ((d), 0777)
+#endif
 #include "v32opt.h"
+
+// ===================================================================
+// OUTPUT FILES
+// fopen() for a file the user named (-o, --dot): when the folder it goes in
+// does not exist, create it (and its parents) and try again, so that
+// "-o obj/game.asm" works in a fresh tree without a mkdir first. Only ENOENT
+// triggers this, so a plain file in the way of a folder still fails with the
+// usual error (ENOTDIR). Input files never come through here.
+// ===================================================================
+FILE *v32opt_fopen_out(const char *path, const char *mode) {
+    FILE *fp = fopen(path, mode);
+    if (fp || errno != ENOENT || !path) return fp;
+
+    size_t n = strlen(path);
+    while (n > 0 && path[n - 1] != '/' && path[n - 1] != '\\') n--;
+    char *dir = (n > 1) ? malloc(n + 1) : NULL;
+    if (!dir) { errno = ENOENT; return NULL; }
+    memcpy(dir, path, n);
+    dir[n] = '\0';
+
+    // each prefix that ends at a separator, left to right (an existing one fails with EEXIST, which is fine)
+    for (size_t i = 1; i < n; i++) {
+        if ((dir[i] == '/' || dir[i] == '\\') && dir[i - 1] != ':' && dir[i - 1] != '/' && dir[i - 1] != '\\') {
+            dir[i] = '\0';
+            (void)v32opt_mkdir1(dir);
+            dir[i] = path[i];
+        }
+    }
+    free(dir);
+    return fopen(path, mode);
+}
 
 // Map OptType enum to human-readable names
 const char *opt_type_names[]       = {
@@ -883,7 +922,7 @@ AsmNode* parse_vircon32_asm(const char *filename) {
 //   - head: Head of the AsmNode list (dummy head node is skipped)
 // ===================================================================
 void write_vircon32_asm(const char *filename, AsmNode *head) {
-    FILE *fp = fopen(filename, "w");
+    FILE *fp = v32opt_fopen_out(filename, "w");
     if (!fp) {
         fprintf(stderr, "v32opt: cannot open output file '%s': %s\n",
                 filename, strerror(errno));

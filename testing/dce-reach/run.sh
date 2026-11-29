@@ -12,6 +12,9 @@
 ##                                    which only calls the first, are removed; called functions stay
 ## Each is run with -fdce (and -O2, -O3 for the two that survive inlining) and must assemble and
 ## agree with the unoptimized run in v32sim (RAM image, STRICT=1; needs v32as and v32sim).
+##   root_names.asm / root_ptr.asm / root_movcall.asm: labelled "_start:"/"_main:" entry (no unlabelled
+##                                    preamble, no __function_main); callees reached by CALL, by a pointer
+##                                    table + computed call, by mov R0, label + call R0 must stay, dead ones go
 ## TEETH: with the original optimizer fall.asm and shared_tail.asm fail to assemble (undefined
 ## label: the function was removed); dce_data.asm passes there too (the data mention was already
 ## honoured), which is the point of the guard.
@@ -57,6 +60,21 @@ hasnt "${TMP}/dce_data.asm" '^__function_dead2:' "dce_data: __function_dead2 is 
 run "${HERE}/dce_data.asm" "${TMP}/d2.asm" -O2
 has   "${TMP}/d2.asm" '^__function_cb:'   "dce_data -O2: __function_cb was removed"
 hasnt "${TMP}/d2.asm" '^__function_dead' "dce_data -O2: a dead function is still there"
+# entry code that is not a __function_ and not the unlabelled start (labelled _start/_main): its callees stay
+for f in root_names root_ptr root_movcall; do
+    run "${HERE}/${f}.asm" "${TMP}/${f}.asm" -fdce
+    run "${HERE}/${f}.asm" "${TMP}/${f}3.asm" -O3
+    for o in "${f}" "${f}3"; do
+        hasnt "${TMP}/${o}.asm" '^__function_dead:' "${o}: __function_dead is still there"
+    done
+done
+for o in root_names; do   # (-O3 may inline them; the simulator diff below covers it)
+    has "${TMP}/${o}.asm" '^__function_fill:'     "${o}: __function_fill (called from _main) was removed"
+    has "${TMP}/${o}.asm" '^__function_checksum:' "${o}: __function_checksum (called from _main) was removed"
+done
+for o in root_ptr root_movcall; do
+    has "${TMP}/${o}.asm" '^__function_cb:' "${o}: __function_cb (pointer / mov+call R0) was removed"
+done
 # --trigger-max=0: nothing is removed
 run "${HERE}/dce_data.asm" "${TMP}/d0.asm" -fdce --trigger-max=0
 has   "${TMP}/d0.asm" '^__function_dead:' "--trigger-max=0 still removed __function_dead"
@@ -64,12 +82,13 @@ has   "${TMP}/d0.asm" '^__function_dead:' "--trigger-max=0 still removed __funct
 # ---- against the unoptimized run in the simulator
 cd "${DIFF}" || exit 1
 V32OPT="${OPT}" WORK="${TMP}/work" STRICT=1 python3 run.py \
-    --flags "-fdce" --flags "-O2" --flags "-O3" "${HERE}/fall.asm" "${HERE}/dce_data.asm" > "${TMP}/diff.txt" 2>&1
+    --flags "-fdce" --flags "-O2" --flags "-O3" "${HERE}/fall.asm" "${HERE}/dce_data.asm" \
+    "${HERE}/root_names.asm" "${HERE}/root_ptr.asm" "${HERE}/root_movcall.asm" > "${TMP}/diff.txt" 2>&1
 rc=$?
 V32OPT="${OPT}" WORK="${TMP}/work2" STRICT=1 python3 run.py \
     --flags "-fdce" --flags "-O2" --flags "-O3" "${T}" >> "${TMP}/diff.txt" 2>&1
 [ "${rc}" = 0 ] && rc=$?
-ncases=$((ncases + 3 * 3))
+ncases=$((ncases + 6 * 3))
 while IFS= read -r line; do
     echo "${line}"; status=1
 done < <(grep -E '^(FAIL|ERROR)' "${TMP}/diff.txt" | sed -E 's/  +/ /g' | cut -c1-160)

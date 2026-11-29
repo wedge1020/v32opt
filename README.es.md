@@ -289,7 +289,9 @@ puede aparecer antes, después o entre las opciones (`v32opt -O1 -o
 gameOpt.asm game.asm` funciona igual, en todas las plataformas). Usa `-o`
 para dar nombre a la salida; sin ella, `game.asm` se escribe en
 `gameOpt.asm`. Un segundo nombre de archivo es un error, en lugar de
-ignorarse en silencio.
+ignorarse en silencio. Si la carpeta de la salida (`-o`, `--dot`) no
+existe, se crea, así que `-o obj/gameOpt.asm` funciona en un árbol recién
+clonado.
 
 También puedes ejecutar `v32opt` con el argumento `-v`, y te dará un
 informe general de las acciones de optimización que ha podido realizar:

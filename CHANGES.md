@@ -1,5 +1,30 @@
 # v32opt changes
 
+## 20261128-dev
+
+* **Missing output folders are created.** `-o obj/game.asm` used to fail with "cannot open output file 'obj/game.asm': No
+  such file or directory" in a tree without `obj/`. The optimized assembly (`-o`, or the default `<input>Opt.asm`) and the
+  `--dot` CFG file now get their missing parent folders created first (`mkdir` on POSIX, `_mkdir` on Windows), through the
+  new `v32opt_fopen_out()` in `src/tools.c` (declared in `inc/asm.h`), which retries the open only after ENOENT. A plain
+  file in the way of a folder still fails with the same message and status 1; input files, profiles included, never create
+  anything. The helper scripts do the same: `scripts/v32srcmark.py -o` (the assembly and its `.debug`) and
+  `scripts/v32prof.py -o` (the profile). The READMEs (en/es/fr) and the three man pages say so.
+* Tests: `testing/output-folders/run.sh` (new: `-o` into a fresh nested folder, relative and absolute, an existing folder,
+  `--dot` into a new folder, a file in the way of the folder is still status 1 with the old message, `v32srcmark.py -o`),
+  run by `make tests` and by ctest (`output-folders`).
+* **Fix: dead-code elimination deleted routines called from hand-written entry code.** Only `__function_` routines,
+  data blocks and an *unlabelled* preamble were segments; any other code (a labelled `_start:` / `_main:` / `_loop:`, or a
+  program whose first line is a label) belonged to no segment. It was never removed, but it was never *scanned* either,
+  so its `call`s, jumps, `mov R, label` and `pointer` uses reached nothing, and every `__function_` routine only that
+  code used was swept: chapter 16's `trap.asm` (`_start: call _main`, `_main: call __function_fill ...`) reported
+  `dce:6` and the optimized cart called code that was gone. Reachability now starts from the program as written: each
+  run of code outside every segment becomes a root segment (`__root_N`, always live, scanned like the others, falling
+  through into the next segment). No entry *name* is needed any more (the old name seeds stay, harmlessly).
+* Tests: `testing/dce-reach/` gained `root_names.asm` (the trap, small), `root_ptr.asm` (a routine only in a `pointer`
+  table, called through a register) and `root_movcall.asm` (`mov R0, __function_cb` + `call R0`), each with a dead
+  control; run with `-fdce`, `-O2` and `-O3` and compared with the plain run in v32sim (41 checks).
+* **Version**: `20261128-dev`.
+
 ## 20261126-dev
 
 Release prep; no change to the optimizer's output.

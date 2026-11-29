@@ -297,7 +297,9 @@ option, et il peut apparaître avant, après ou parmi les options
 (`v32opt -O1 -o gameOpt.asm game.asm` fonctionne de la même façon, sur
 toutes les plateformes). Utilisez `-o` pour nommer la sortie ; sans
 elle, `game.asm` est écrit dans `gameOpt.asm`. Un deuxième nom de fichier
-est une erreur, au lieu d'être ignoré silencieusement.
+est une erreur, au lieu d'être ignoré silencieusement. Le dossier du
+fichier de sortie (`-o`, `--dot`) est créé s'il n'existe pas : `-o
+obj/gameOpt.asm` fonctionne dans une arborescence neuve.
 
 Vous pouvez aussi lancer `v32opt` avec l'argument `-v` : il vous donnera
 un compte rendu général des optimisations qu'il a pu effectuer :

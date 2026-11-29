@@ -274,7 +274,9 @@ NOTE: the input  file is the only non-option argument,  and it may appear
 before, after, or among the options (`v32opt -O1 -o gameOpt.asm game.asm`
 works the same, on every platform).  Use `-o` to name the output; without
 it, `game.asm`  is written  to `gameOpt.asm`.  A second  file name  is an
-error rather than being silently ignored.
+error rather than being silently ignored.  A folder that the output
+file (`-o`, `--dot`) goes in is created when it does not exist, so
+`-o obj/gameOpt.asm` works in a fresh tree.
 
 You can also run `v32opt` with the  `-v` argument, and it will give you a
 high-level status report of optimization actions it was able to perform:

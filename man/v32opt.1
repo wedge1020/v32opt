@@ -1,4 +1,4 @@
-.TH V32OPT 1 "November 2026" "v32opt 20261126-dev" "User Commands"
+.TH V32OPT 1 "November 2026" "v32opt 20261128-dev" "User Commands"
 .SH NAME
 v32opt \- optimize Vircon32 assembly code
 .SH SYNOPSIS
@@ -112,6 +112,7 @@ Write the optimized assembly to
 .IR output.asm
 instead of the default
 .IR <input>Opt.asm .
+A folder that does not exist yet in its path is created.
 .TP
 .BI \-O " level"
 Select a preset optimization level:
@@ -237,7 +238,7 @@ Export the control-flow graph (basic blocks, their labels and
 instructions, and fall-through / jump / branch / call edges) in
 Graphviz DOT format. May be combined with any optimization level,
 or used alone. The export always reflects the FINAL optimized
-instruction list. Render with, e.g.,
+instruction list. A missing folder in the path is created. Render with, e.g.,
 .B dot \-Tpng cfg.dot \-o cfg.png .
 .TP
 .BI \-f name " / " \-fno\- name

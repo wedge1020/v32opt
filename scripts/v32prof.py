@@ -81,6 +81,10 @@ def make_profile(asm, out, frames=60, entry='0x20000000'):
                 addr, cnt = row.split()[:2]
                 ln = lines.get(int(addr, 16))
                 if ln: counts[ln] += int(cnt)
+        d = os.path.dirname(out)
+        if d and not os.path.isdir(d):
+            try: os.makedirs(d)      # a missing output folder is created
+            except OSError: pass     # (a file in the way fails at open() below, as before)
         with open(out, 'w') as fh:
             fh.write('# v32opt line profile v1\n# total %d\n' % total)
             for ln in sorted(counts):

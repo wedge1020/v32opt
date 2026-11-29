@@ -213,4 +213,7 @@ bool     reg_dead_at_label (const char *label, const char *reg);
 AsmNode *parse_vircon32_asm (const char *);
 void     write_vircon32_asm (const char *, AsmNode *);
 
+// fopen for an output file: a missing folder in the path is created (all its parents too) and the open retried (tools.c)
+FILE    *v32opt_fopen_out   (const char *, const char *);
+
 #endif

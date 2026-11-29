@@ -134,6 +134,10 @@ def main(argv):
         res.append(l)
         if i == last_end: res.append(";@src -")
     dst = out or asm_path
+    d = os.path.dirname(dst)
+    if d and not os.path.isdir(d):
+        try: os.makedirs(d)      # a missing output folder is created
+        except OSError: pass     # (a file in the way fails at open() below, as before)
     open(dst, "w").write("\n".join(res) + "\n")
 
     # the exact map, same rules as v32lua's write_source_map

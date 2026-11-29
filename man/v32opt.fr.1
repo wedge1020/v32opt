@@ -1,7 +1,7 @@
 .\" -*- coding: UTF-8 -*-
 .\" Traduction française de man/v32opt.1. `make version` met à jour la
 .\" date et la version de la ligne .TH ci-dessous.
-.TH V32OPT 1 "novembre 2026" "v32opt 20261126-dev" "Commandes de l'utilisateur"
+.TH V32OPT 1 "novembre 2026" "v32opt 20261128-dev" "Commandes de l'utilisateur"
 .SH NOM
 v32opt \- optimise du code assembleur Vircon32
 .SH SYNOPSIS
@@ -122,6 +122,7 @@ littéral est pris comme nom de fichier.
 .I sortie.asm
 au lieu du nom par défaut,
 .IR <entrée>Opt.asm .
+Un dossier absent de son chemin est créé.
 .TP
 .BI \-O " niveau"
 Choisit un niveau d'optimisation prédéfini :
@@ -225,7 +226,7 @@ Exporte le graphe de flot de contrôle (les blocs de base, leurs
 étiquettes et instructions, et les arcs de passage à l'instruction
 suivante / saut / branchement / appel) au format DOT de Graphviz. Peut
 être combiné avec n'importe quel niveau d'optimisation, ou utilisé seul.
-L'export reflète toujours la liste FINALE des instructions optimisées.
+L'export reflète toujours la liste FINALE des instructions optimisées. Un dossier absent du chemin est créé.
 Pour le dessiner, par exemple :
 .BR "dot \-Tpng cfg.dot \-o cfg.png" .
 .TP

@@ -358,6 +358,10 @@ if(BUILD_TESTING)
         add_test(NAME long-lines
                  COMMAND "${V32OPT_BASH}" "${CMAKE_CURRENT_SOURCE_DIR}/testing/long-lines/run.sh"
                          "$<TARGET_FILE:v32opt>")
+        # Missing output folders are created (-o, --dot); a file in the way still fails.
+        add_test(NAME output-folders
+                 COMMAND "${V32OPT_BASH}" "${CMAKE_CURRENT_SOURCE_DIR}/testing/output-folders/run.sh"
+                         "$<TARGET_FILE:v32opt>")
         # The promote passes' safety checks (testing/promote/promote.asm).
         add_test(NAME promote
                  COMMAND "${V32OPT_BASH}" "${CMAKE_CURRENT_SOURCE_DIR}/testing/promote/run.sh"

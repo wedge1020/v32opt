@@ -344,6 +344,12 @@ static int find_func_by_name(FuncNameIdx *name_idx, int func_count, const char *
     }
     return -1;
 }
+typedef struct { AsmNode *start; AsmNode *end; } DceSpan;
+static int cmp_span(const void *a, const void *b) {
+    const DceSpan *x = a, *y = b;
+    return (x->start > y->start) - (x->start < y->start);
+}
+
 int opt_dce (AsmNode *head)
 {
     // --- STEP 1: COLLECT ALL FUNCTION DEFINITIONS ---
@@ -377,9 +383,9 @@ int opt_dce (AsmNode *head)
         if (n->type == OP_LABEL) label_count++;
     }
 
-    FunctionDef *funcs = malloc(sizeof(FunctionDef) * (size_t)(label_count + 1));
+    FunctionDef *funcs = malloc(sizeof(FunctionDef) * (size_t)(2 * label_count + 2));
     int func_count = 0;
-    int funcs_cap  = label_count + 1;
+    int funcs_cap  = 2 * label_count + 2;   // label_count segments at most, plus the runs of code between them
     if (!funcs) return 0; // allocation failure: bail out safely, no changes made
 
     collect_func_stems(head);     // enables is_nested_skip_label(); freed on every exit
@@ -514,6 +520,48 @@ int opt_dce (AsmNode *head)
     if (func_count == 0) { free(funcs); free_func_stems(); free_global_targets(); return 0; }
 
     // ----------------------------------------------------------------
+    // 1B2. CODE OUTSIDE EVERY SEGMENT IS ALWAYS LIVE (AND A ROOT)
+    // ----------------------------------------------------------------
+    // BUG FIX: only "__function_" routines, data blocks and the unlabelled preamble are segments; any other code
+    // -- hand-written "_start:" / "_main:" / "_loop:" labels, or a preamble that begins with a label -- belongs to
+    // no segment, so it is never swept (correct) but was never SCANNED either: its CALLs, jumps, "mov R, label"
+    // and pointers named nothing reachable, and every "__function_" routine only that code used was deleted
+    // ("_start: call _main" ... "_main: call __function_fill": dce:6, and the optimized cart calls code that is
+    // gone). Reachability now starts from the program as it is written, not from names: every maximal run of
+    // nodes outside the segments that holds a label or an instruction becomes a root segment ("__root_N"),
+    // scanned like the others, falling through into the segment that follows it.
+    {
+        DceSpan *spans = malloc(sizeof(DceSpan) * (size_t)func_count);
+        if (!spans) { free(funcs); free_func_stems(); free_global_targets(); return 0; }
+        for (int i = 0; i < func_count; i++) { spans[i].start = funcs[i].start_node; spans[i].end = funcs[i].end_node; }
+        qsort(spans, (size_t)func_count, sizeof(DceSpan), cmp_span);   // lookup by start pointer
+        int nspans = func_count, nroots = 0;
+        AsmNode *n = head ? head->next : NULL;
+        while (n) {
+            DceSpan key = { n, NULL };
+            DceSpan *hit = bsearch(&key, spans, (size_t)nspans, sizeof(DceSpan), cmp_span);
+            if (hit) { n = hit->end ? hit->end->next : NULL; continue; }   // skip the whole segment
+            AsmNode *run_start = n, *run_end = n;
+            bool real = false;
+            while (n) {
+                DceSpan k2 = { n, NULL };
+                if (bsearch(&k2, spans, (size_t)nspans, sizeof(DceSpan), cmp_span)) break;
+                if (n->type != OP_OTHER || is_data_directive_node(n)) real = true;   // label, instruction, data
+                run_end = n;
+                n = n->next;
+            }
+            if (real && func_count < funcs_cap) {
+                snprintf(funcs[func_count].name, sizeof(funcs[func_count].name), "__root_%d", nroots++);
+                funcs[func_count].start_node = run_start;
+                funcs[func_count].end_node = run_end;
+                funcs[func_count].reachable = false;
+                func_count++;
+            }
+        }
+        free(spans);
+    }
+
+    // ----------------------------------------------------------------
     // 1C. BUILD A NAME-SORTED LOOKUP INDEX
     // ----------------------------------------------------------------
     // PERF FIX: steps 3 and 4 below used to do a full O(func_count)
@@ -554,6 +602,7 @@ int opt_dce (AsmNode *head)
 
     for (int i = 0; i < func_count; i++) {
         if (str_case_eq(funcs[i].name, "__boot_vector") ||
+            strncmp(funcs[i].name, "__root_", 7) == 0 ||
             str_case_eq(funcs[i].name, "__function_main") ||
             str_case_eq(funcs[i].name, "main") ||
             str_case_eq(funcs[i].name, "_start") ||
