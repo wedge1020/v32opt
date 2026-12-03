@@ -57,6 +57,32 @@ EOA
 $OPT $T/w.asm -O3 --check-vars -o $T/w.out.asm 2>/dev/null || bad "write-only variable: --check-vars failed"
 grep -q '\[BP-1\]\|^;@home\|optimized-out\|^;@var v loc=R' $T/w.out.asm || bad "write-only variable: slot gone without a record"
 n=$((n+1))
+# a closure's code is emitted inside the ';@scope {' ... '}' of the block that defines it (v32lua, audit c4_funcs): scopes
+# balance over the file, not per function
+cat > $T/s.asm <<'EOA'
+;@hints 1 abi=caller-save
+;@lang c
+;@fn __function_main lines=1..4 escapes=none
+__function_main:
+;@src s.c:1
+  push BP
+  mov BP, SP
+;@scope {
+  mov R0, 1
+__function___anon_1:
+;@src s.c:2
+  mov R0, 2
+  ret
+;@scope }
+.return:
+  mov SP, BP
+  pop BP
+  ret
+EOA
+for L in -O0 -O2; do
+  $OPT $T/s.asm $L --check-vars -o $T/s.out.asm 2>$T/err || bad "scope around a nested function $L: $(head -2 $T/err)"
+done
+n=$((n+2))
 rm -rf $T
 [ $fail = 0 ] && echo "ok   vars ($n runs)"
 exit $fail

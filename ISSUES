@@ -163,15 +163,6 @@ PASSES
 [gap] Profile-guided decisions cover the loop passes only. Function inlining
   and the promote passes do not look at the profile.
 
-[bug] --check-vars still reports problems on three v32lua audit programs
-  (tests/audit of v32lua). c4_funcs: a closure is defined inside a "for" scope
-  of main, the checker splits the records by function boundary, so the scope's
-  braces land in different functions (it fails at -O0 too; the same on
-  testing/lua-loop-var/directed.asm, function p08). index at -O1 and ts at
-  -O1/-O2/-O3: every access to a variable's slot is removed by
-  peephole-lua-checks together with compiler-myopia or forwarding, but the
-  variable's ";@var" record is not marked optimized-out.
-
 [bug] The stock Vircon32 compiler is not consistently callee-save (a function
   only ever called at statement level may write R1 without saving it).
   v32opt never adds such a write itself (testing/lint checks that against
@@ -214,9 +205,6 @@ TOOLING AND TESTS
   its run.py (the Lua ones through testing/lua-asm-run/asmrun.py, on v32lua
   output that is checked in) and need v32as and v32sim, but no compiler. "make tests" itself needs the Vircon32 DevTools for its unit
   fixtures (testing/primes also needs v32lua).
-
-[bug] A few small memory leaks (nodes made by passes) are reported by
-  LeakSanitizer at exit; no memory errors under AddressSanitizer/UBSan.
 
 [doc] USAGE.md is English only (the README and the manual pages exist in
   English, Spanish and French).

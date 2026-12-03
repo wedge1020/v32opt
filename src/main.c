@@ -209,7 +209,7 @@ int main(int argc, char **argv) {
     // Source markers (';@src'): taken out of the list, carried on the instructions
     bool have_src = srcmarks_attach(program_ast);
     layout_snapshot(program_ast);      // v32lua's __v32lua_code_end .. end of file, compared before writing
-    if (config.check_vars) varloc_snapshot(program_ast);       // which slots each function uses, before the passes touch them
+    varloc_snapshot(program_ast);      // which slots each function uses, before the passes touch them (varloc_finish, --check-vars)
     if (config.verbose && have_src)
         printf("Source markers found%s.\n", config.strip_src ? " (will be removed: --strip-src)" : "");
     // %define table. Directive nodes are never deleted (remove_node()
@@ -578,6 +578,7 @@ int main(int argc, char **argv) {
     // correctness, but a whole-program leak on every run).
     while (program_ast) {
         AsmNode *next = program_ast->next;
+        free(program_ast->raw);            // each node owns its text (node_set_raw)
         free(program_ast);
         program_ast = next;
     }

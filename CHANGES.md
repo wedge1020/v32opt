@@ -1,5 +1,18 @@
 # v32opt changes
 
+## 20261203-dev
+
+* **`--check-vars` no longer reports a scope around a closure.** v32lua emits a closure's code between the `;@scope {` and `}` of
+  the block that defines it (`tests/audit/c4_funcs.lua` of v32lua), and the check balanced scopes per function. Scopes are now
+  balanced over the whole file (`varloc_check`, `src/srcmarks.c`); an unclosed `{` is reported at the end, a `}` with no `{` where it is.
+* **A variable whose slot the optimizer emptied is marked `optimized-out`.** When the input used `[BP+n]` for a `;@var` and the
+  output no longer does (peephole-lua-checks together with compiler-myopia or forwarding removed every access; audit programs
+  `index` at -O1 and `ts` at -O1 to -O3) and no `;@home BPn` says where the value went, `varloc_finish` rewrites the record to
+  `optimized-out`, as it already did for registers. The input's slots are now always collected (`varloc_snapshot`), not only with `--check-vars`.
+* **The leak at exit is gone.** The final teardown freed every node but not its text (`raw`): about 9 KB and 475 allocations on a
+  small cartridge, reported by LeakSanitizer. Clean under AddressSanitizer, LeakSanitizer and UBSan at -O1, -O2 and -O3 on C and Lua input.
+* Tests: `testing/vars/run.sh` gained the scope-around-a-nested-function case (now 25 runs). `make tests` passes.
+
 ## 20261128-dev
 
 * **Missing output folders are created.** `-o obj/game.asm` used to fail with "cannot open output file 'obj/game.asm': No

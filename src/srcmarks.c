@@ -424,9 +424,14 @@ static int gone_in_region(AsmNode *from, AsmNode *to, int reg) {
     return count;
 }
 
+// A variable whose slot the INPUT used ([BP+n]) but the output no longer does (peephole-lua-checks and the like removed every
+// access, and no ";@home BPn ..." says where the value went): its record would point at a slot that holds nothing, so it
+// becomes optimized-out. Needs the input's slots (varloc_snapshot). Defined below, with the --check-vars helpers.
+static int mark_lost_slots(AsmNode *head);
+
 int varloc_finish(AsmNode *head) {
     if (!g_vars || !head) return 0;
-    int total = 0;
+    int total = mark_lost_slots(head);
     AsmNode *fn_first = NULL;
     AsmNode *start[16];
     for (AsmNode *n = head->next;; n = n->next) {
@@ -548,6 +553,62 @@ static bool slot_range_used(const unsigned char *used, int off, int words) {
     return false;
 }
 
+static int mark_lost_slots(AsmNode *head) {
+    if (!g_fs || !head) return 0;
+    FnSlots *table = NULL; int nt = 0, ct = 0;
+    collect_slots(head, &table, &nt, &ct);
+    FnSlots *in = NULL;
+    int fi = -1, total = 0;
+    unsigned char homed[SLOT_N];
+    memset(homed, 0, sizeof homed);
+    for (AsmNode *n = head->next; n; n = n->next) {
+        if (n->type == OP_LABEL) {
+            if (!starts_function(n)) continue;
+            char fname[128];
+            get_label_name(n, fname, sizeof(fname));
+            fi++;
+            in = NULL;
+            for (int i = 0; i < g_nfs; i++) if (strcmp(g_fs[i].name, fname) == 0) { in = &g_fs[i]; break; }
+            memset(homed, 0, sizeof homed);
+            for (AsmNode *q = n->next; q && !(q->type == OP_LABEL && starts_function(q)); q = q->next) {
+                if (q->type != OP_OTHER || q->debug_note) continue;
+                const char *h = q->raw + strspn(q->raw, " \t");
+                if (strncmp(h, ";@home", 6) != 0 || (h[6] != ' ' && h[6] != '\t')) continue;
+                h += 6 + strspn(h + 6, " \t");
+                if (strncasecmp(h, "BP", 2) == 0 && (h[2] == '+' || h[2] == '-')) {
+                    int o = atoi(h + 2);
+                    if (o >= SLOT_LO && o < SLOT_LO + SLOT_N) homed[o - SLOT_LO] = 1;
+                }
+            }
+            continue;
+        }
+        if (!in || fi < 0 || fi >= nt || !is_var_line(n)) continue;
+        size_t len;
+        const char *w = var_loc_word(n->raw, &len);
+        if (!w || len < 4 || strncasecmp(w, "BP", 2) != 0 || (w[2] != '+' && w[2] != '-')) continue;
+        int off = atoi(w + 2);
+        const char *tp = strstr(n->raw, "type=");
+        int words = type_words(tp && (tp == n->raw || tp[-1] == ' ') ? tp + 5 : NULL);
+        if (!slot_range_used(in->used, off, words) || slot_range_used(table[fi].used, off, words) ||
+            slot_range_used(homed, off, words))
+            continue;
+        size_t pre = (size_t)(w - n->raw) - 4;                 // the text up to "loc="
+        const char *rest = w + len;
+        char *nr = malloc(strlen(n->raw) + 20);
+        if (!nr) continue;
+        memcpy(nr, n->raw, pre);
+        nr[pre] = '\0';
+        strcat(nr, "optimized-out");
+        strcat(nr, rest);
+        node_set_raw(n, nr);
+        free(nr);
+        total++;
+    }
+    for (int i = 0; i < nt; i++) { free(table[i].name); free(table[i].used); }
+    free(table);
+    return total;
+}
+
 int varloc_check(AsmNode *head) {
     if (!head) return 0;
     int problems = 0, shown = 0;
@@ -567,8 +628,8 @@ int varloc_check(AsmNode *head) {
     for (AsmNode *n = head->next; n; n = n->next) {
         if (n->type == OP_LABEL) {
             if (starts_function(n)) {
-                if (depth != 0) REPORT("v32opt: --check-vars: in %s a ';@scope {' is never closed\n", fname);
-                depth = 0;
+                // a scope is balanced over the file, not per function: v32lua emits a closure's code between the
+                // ';@scope {' and '}' of the block that defines it (c4_funcs), so a function may start inside a scope
                 get_label_name(n, fname, sizeof(fname));
                 fi++;
                 in = NULL;
