@@ -85,12 +85,14 @@ by side.
 $ make
 
 # Install to your home bin directory (~/bin/bin.<arch> if it exists,
-# otherwise ~/bin); "make uninstall" removes it again
+# otherwise ~/bin), with the helper scripts v32prof.py and v32srcmark.py
+# beside it; "make uninstall" removes them again
 $ make install
 
-# Or install system-wide: v32opt to /usr/local/bin and the manual page to
-# /usr/local/share/man/man1 (PREFIX=... changes the root; DESTDIR=... is
-# honored for staging). "sudo make sysuninstall" removes both.
+# Or install system-wide: v32opt and the helper scripts to /usr/local/bin
+# and the manual page to /usr/local/share/man/man1 (PREFIX=... changes the
+# root; DESTDIR=... is honored for staging). "sudo make sysuninstall"
+# removes them all.
 $ sudo make sysinstall
 
 # ...with the Spanish (es) or French (fr) manual page instead of English

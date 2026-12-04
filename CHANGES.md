@@ -1,5 +1,31 @@
 # v32opt changes
 
+## 20261204-dev
+
+No change to the optimizer's output. Found while writing the v32opt tutorial series of v32ref.
+
+* **`make tests` no longer stops on a machine without v32as and v32sim.** Fifteen of its runners (the ones that
+  assemble and run programs through `testing/differential/run.py` or `testing/lua-asm-run/asmrun.py`) failed one by
+  one, and the first failure ended the run before the text-only tests after it. They are now `SIM_TESTS` in the
+  Makefile, run when v32as and v32sim are found (`V32AS` / `V32SIM`, else the sibling projects, else the `PATH`,
+  which the harness did not look at by itself) and otherwise skipped with one note, as the DevTools tests are.
+* **The helper scripts are installed.** `make install`, `make sysinstall`, the CMake install and the release zips
+  put `v32prof.py` and `v32srcmark.py` beside `v32opt` (USAGE.md section 7 tells you to run `v32prof.py`, which a
+  release-zip user did not have); the uninstall targets remove them. README (en/es/fr) and USAGE say so.
+* **`make test` and `make check`** run `make tests`. The v32tools meta project's `make test` looks for a `test` or
+  `check` target, found neither, and skipped v32opt with "(no test target)".
+* **`-v` no longer counts the Lua passes for C.** `peephole-lua-checks` and `lua-loop-var` are switched on by the
+  level in every mode but only run with `-L lua`; the configuration list now marks them `(only for Lua: -L lua)`
+  outside Lua mode, and the "total enabled" count leaves them out (`-O2` on C: 23, not 25).
+* **`--help`:** the explanation of the `-L` modes was printed under `--abi`; it is back under `-L`. `-Os` says that
+  it also leaves out `peephole-repeat-imm`.
+* **Release notes** (`.github/release-notes.md`) brought up to date: `-O1` has 16 passes (17 with `-L lua`), register
+  promotion is part of `-O2` (it was described as experimental and outside every level), `-O3` adds the loop passes,
+  and the hints, source markers and `--profile` are mentioned.
+* `testing/differential/README.md` no longer says that v32cc's `.local` labels defeat the liveness analysis (they
+  are scoped when the file is read; the harness keeps `--standard` for comparability).
+* **Version**: `20261204-dev`.
+
 ## 20261203-dev
 
 * **`--check-vars` no longer reports a scope around a closure.** v32lua emits a closure's code between the `;@scope {` and `}` of

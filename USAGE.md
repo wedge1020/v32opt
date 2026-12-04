@@ -200,6 +200,9 @@ What to know:
   setting but with about **10% less code**, because only the loops that matter grew.
 * `v32prof.py` needs `V32AS` and `V32SIM` to find the tools (environment variables,
   or `v32as`/`v32sim` on your `PATH`, or next to the `v32opt` directory).
+* `scripts/v32prof.py` is the copy in the source tree. `make install`, `make sysinstall`,
+  the CMake install and the release zips (from `20261204-dev`) put `v32prof.py` beside
+  `v32opt`, so an installed copy is simply `v32prof.py` on your `PATH`.
 
 ## 8. Benchmarking: comparing versions, languages and settings
 

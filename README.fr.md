@@ -92,13 +92,14 @@ de compilation, et peuvent donc être utilisées côte à côte.
 $ make
 
 # Installe dans votre répertoire bin personnel (~/bin/bin.<arch> s'il
-# existe, sinon ~/bin) ; "make uninstall" le retire
+# existe, sinon ~/bin), avec les scripts auxiliaires v32prof.py et
+# v32srcmark.py à côté ; "make uninstall" les retire
 $ make install
 
-# Ou installe pour tout le système : v32opt dans /usr/local/bin et la page
-# de manuel dans /usr/local/share/man/man1 (PREFIX=... change la racine ;
-# DESTDIR=... est respecté pour préparer des paquets). "sudo make
-# sysuninstall" retire les deux.
+# Ou installe pour tout le système : v32opt et les scripts auxiliaires dans
+# /usr/local/bin et la page de manuel dans /usr/local/share/man/man1
+# (PREFIX=... change la racine ; DESTDIR=... est respecté pour préparer des
+# paquets). "sudo make sysuninstall" les retire tous.
 $ sudo make sysinstall
 
 # ...avec la page de manuel en espagnol (es) ou en français (fr) au lieu

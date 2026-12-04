@@ -167,8 +167,16 @@ int main(int argc, char **argv) {
             [OPT_LUA_LOOP_VAR]             = config.opt_lua_loop_var
         };
 
+        // The Lua passes are switched on by the level whatever the mode, but
+        // only run in Lua mode (-L lua, or a v32lua hints header, which is
+        // read later): list them as such instead of counting them for C.
         for (OptType t = 0; t < MAX_OPTIMIZATION_ALGORITHMS; t++) {
             if (opt_states[t]) {
+                bool lua_only = (t == OPT_PEEPHOLE_LUA_CHECKS || t == OPT_LUA_LOOP_VAR);
+                if (lua_only && config.lang_mode != LANG_LUA) {
+                    fprintf(stdout, "  - %s (only for Lua: -L lua)\n", opt_type_names[t]);
+                    continue;
+                }
                 fprintf(stdout, "  - %s\n", opt_type_names[t]);
                 opt_count++;
             }

@@ -217,12 +217,12 @@ void print_usage(const char *prog_name)
     fprintf(stdout, "  -d                       In-code debugging (mark the hits)\n");
     fprintf(stdout, "  -t                       Testing mode: just display opt:hits\n");
     fprintf(stdout, "  -L, --langmode <mode>    Language mode: 'c' (default) or 'lua'\n");
-    fprintf(stdout, "      --abi <abi>          Calling convention: 'auto' (default: what the input's\n");
-    fprintf(stdout, "                           ';@hints' header says, else 'stock'), 'stock' (callee-save,\n");
-    fprintf(stdout, "                           the stock compiler) or 'caller-save' (v32cc, v32lua)\n");
     fprintf(stdout, "                           (C, C++ via v32c++, and hand-written assembly\n");
     fprintf(stdout, "                           use 'c'; 'lua' adds NaN-boxed-type awareness\n");
     fprintf(stdout, "                           for v32lua output)\n");
+    fprintf(stdout, "      --abi <abi>          Calling convention: 'auto' (default: what the input's\n");
+    fprintf(stdout, "                           ';@hints' header says, else 'stock'), 'stock' (callee-save,\n");
+    fprintf(stdout, "                           the stock compiler) or 'caller-save' (v32cc, v32lua)\n");
     fprintf(stdout, "  -o <file>                Output assembly file (default: <input>Opt.asm)\n");
     fprintf(stdout, "  -g                       Keep the compiler's ';@src FILE:LINE' source markers, moved along\n");
     fprintf(stdout, "                           with the code they describe (the default when the input has any)\n");
@@ -241,7 +241,7 @@ void print_usage(const char *prog_name)
     fprintf(stdout, "                           omit-frame-pointers, promote-regs,\n");
     fprintf(stdout, "                           promote-leaf, promote-loops, lua-loop-var (-L lua)\n");
     fprintf(stdout, "  -O3                      -O2 + inline, loop-invert, loop-unroll, loop-index,\n                           loop-strength, loop-unroll-partial, peephole-repeat-imm (aggressive; could break)\n");
-    fprintf(stdout, "  -Os                      -O3 without the loop passes\n\n");
+    fprintf(stdout, "  -Os                      -O3 without the loop passes and peephole-repeat-imm\n\n");
     fprintf(stdout, "Individual Optimization Toggles:\n");
     fprintf(stdout, "  -f<name>                 Enable specific pass (e.g., -fpeephole-algebra)\n");
     fprintf(stdout, "  -fno-<name>              Disable specific pass (e.g., -fno-inline)\n\n");

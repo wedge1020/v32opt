@@ -55,7 +55,7 @@ MONTH_FR := $(word $(MONTH_N),$(MONTHS_FR)) $(YEAR)
 # install` could install a stale binary -- and with no bin/v32opt at all
 # it failed with "No rule to make target".
 .PHONY: all clean distclean install uninstall sysinstall sysuninstall \
-        tests version monofiles archive put bin/$(TARGET)
+        tests test check version monofiles archive put bin/$(TARGET)
 
 # Default target: build the optimizer executable (src/Makefile writes it
 # to bin/v32opt, or bin/v32opt.exe on Windows)
@@ -75,31 +75,39 @@ clean:
 distclean: clean
 	rm -rf build
 
+# The helper scripts (Python 3, no dependencies) go beside the binary:
+# v32prof.py makes the line profiles of --profile, v32srcmark.py adds
+# source markers to the stock compiler's output.
+SCRIPTS = scripts/v32prof.py scripts/v32srcmark.py
+
 install: bin/$(TARGET)
-	@if [ -d ~/bin/bin.$(ARCH) ]; then \
+	@if [ -d ~/bin/bin.$(ARCH) ]; then d=~/bin/bin.$(ARCH); \
 		echo "Installing $(TARGET) to ~/bin/bin.$(ARCH)/"; \
-		install -m 755 bin/$(TARGET) ~/bin/bin.$(ARCH)/$(TARGET); \
-	elif [ -d ~/bin ]; then \
+	elif [ -d ~/bin ]; then d=~/bin; \
 		echo "Installing $(TARGET) to ~/bin/"; \
-		install -m 755 bin/$(TARGET) ~/bin/$(TARGET); \
-	else \
+	else d=~/bin; \
 		echo "Installing $(TARGET) to ~/bin/ (created)"; \
-		mkdir -p ~/bin && install -m 755 bin/$(TARGET) ~/bin/$(TARGET); \
-	fi
+		mkdir -p ~/bin; \
+	fi; \
+	install -m 755 bin/$(TARGET) $$d/$(TARGET) && install -m 755 $(SCRIPTS) $$d/ && \
+	echo "  with the helper scripts: $(notdir $(SCRIPTS))"
 
 uninstall:
 	rm -f ~/bin/bin.$(ARCH)/$(TARGET) ~/bin/$(TARGET)
+	rm -f $(addprefix ~/bin/bin.$(ARCH)/,$(notdir $(SCRIPTS))) $(addprefix ~/bin/,$(notdir $(SCRIPTS)))
 
 # System-wide install: the binary to $(BINDIR), the manual page (in
 # DEST_LANG's language) to $(MANDIR). May need sudo.
 sysinstall: bin/$(TARGET)
 	install -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(MANDIR)
 	install -m 755 bin/$(TARGET) $(DESTDIR)$(BINDIR)/$(TARGET)
+	install -m 755 $(SCRIPTS) $(DESTDIR)$(BINDIR)/
 	install -m 644 $(MANPAGE) $(DESTDIR)$(MANDIR)/v32opt.1
-	@echo "Installed $(TARGET) to $(BINDIR) and its manual page ($(DOC_LANG)) to $(MANDIR)"
+	@echo "Installed $(TARGET) and $(notdir $(SCRIPTS)) to $(BINDIR) and its manual page ($(DOC_LANG)) to $(MANDIR)"
 
 sysuninstall:
 	rm -f $(DESTDIR)$(BINDIR)/$(TARGET) $(DESTDIR)$(MANDIR)/v32opt.1
+	rm -f $(addprefix $(DESTDIR)$(BINDIR)/,$(notdir $(SCRIPTS)))
 
 # Show the version (from inc/v32opt.h) and stamp it into the man pages
 # (English, Spanish, French). With VERSION=... on the command line, write
@@ -122,6 +130,26 @@ monofiles:
 
 # Run the test compilations.
 # We explicitly depend on the optimizer binary ('v32opt') being built first!
+#
+# Most runners only read and write text. The ones in SIM_TESTS assemble the
+# optimized and unoptimized programs with v32as and run them in v32sim
+# (testing/differential, testing/lua-asm-run). They find the tools as the
+# harness does: $V32AS / $V32SIM, else the sibling projects
+# (../v32as/bin/v32as, ../v32sim/bin/v32sim), else the PATH. Without both
+# they are skipped with one note, as the DevTools tests are, instead of
+# each one failing (and the first failure ending `make tests`).
+SIM_TESTS = peephole-dead-regs loop-strength frame-cleanup peephole-repeat-imm \
+            peephole-copies-imm constant-folding-entries promote-save \
+            lua-function-bounds dce-reach string-ops peephole-jumps-labels \
+            lua-loop-var liveness-trust promote-loops-calls lua-returns
+SIBLING_V32AS  = $(abspath $(CURDIR)/../v32as/bin/v32as)
+SIBLING_V32SIM = $(abspath $(CURDIR)/../v32sim/bin/v32sim)
+TEST_V32AS  := $(or $(V32AS),$(if $(wildcard $(SIBLING_V32AS)),$(SIBLING_V32AS)),$(shell command -v v32as 2>/dev/null))
+TEST_V32SIM := $(or $(V32SIM),$(if $(wildcard $(SIBLING_V32SIM)),$(SIBLING_V32SIM)),$(shell command -v v32sim 2>/dev/null))
+
+# `test` and `check` are the names other tools (and the v32tools meta project's `make test`) use
+test check: tests
+
 tests: bin/$(TARGET)
 	$(MAKE) -C testing
 	bash testing/long-lines/run.sh bin/$(TARGET)
@@ -133,21 +161,14 @@ tests: bin/$(TARGET)
 	bash testing/loop-unroll-partial/run.sh bin/$(TARGET)
 	bash testing/profile-loops/run.sh bin/$(TARGET)
 	bash testing/lint/run.sh bin/$(TARGET)
-	bash testing/peephole-dead-regs/run.sh bin/$(TARGET)
-	bash testing/loop-strength/run.sh bin/$(TARGET)
-	bash testing/frame-cleanup/run.sh bin/$(TARGET)
-	bash testing/peephole-repeat-imm/run.sh bin/$(TARGET)
-	bash testing/peephole-copies-imm/run.sh bin/$(TARGET)
-	bash testing/constant-folding-entries/run.sh bin/$(TARGET)
-	bash testing/promote-save/run.sh bin/$(TARGET)
-	bash testing/lua-function-bounds/run.sh bin/$(TARGET)
-	bash testing/dce-reach/run.sh bin/$(TARGET)
-	bash testing/string-ops/run.sh bin/$(TARGET)
-	bash testing/peephole-jumps-labels/run.sh bin/$(TARGET)
-	bash testing/lua-loop-var/run.sh bin/$(TARGET)
-	bash testing/liveness-trust/run.sh bin/$(TARGET)
-	bash testing/promote-loops-calls/run.sh bin/$(TARGET)
-	bash testing/lua-returns/run.sh bin/$(TARGET)
+ifeq ($(and $(TEST_V32AS),$(TEST_V32SIM)),)
+	@echo "testing: skipped $(words $(SIM_TESTS)) simulator tests (v32as and v32sim not found: set V32AS and V32SIM," \
+	      "build them next to this project, or put them on the PATH)"
+else
+	@set -e; for t in $(SIM_TESTS); do \
+	    V32AS='$(TEST_V32AS)' V32SIM='$(TEST_V32SIM)' bash testing/$$t/run.sh bin/$(TARGET); \
+	done
+endif
 	bash testing/zero-test-comment/run.sh bin/$(TARGET)
 	bash testing/lua-alloc/run.sh bin/$(TARGET)
 	bash testing/lua-regs/run.sh bin/$(TARGET)

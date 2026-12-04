@@ -346,7 +346,7 @@ jobs:
 
           # Same layout as v32lua and v32c++: unpacks straight into
           # <Program Files>/Vircon32/v32tools (or /usr/local/Vircon32/v32tools):
-          #     v32opt[.exe]
+          #     v32opt[.exe], v32prof.py, v32srcmark.py
           #     LICENSE
           #     docs/v32opt/README*.md, USAGE.md, doc/*.md, v32opt*.1
           PKG=package
@@ -354,6 +354,7 @@ jobs:
           rm -rf "$PKG"
           mkdir -p "$DOCS/doc"
           cp bin/${{ env.PROJECT_NAME }}* "$PKG/"
+          cp scripts/v32prof.py scripts/v32srcmark.py "$PKG/"
           cp README*.md "$DOCS/"
           if [ -f USAGE.md ]; then cp USAGE*.md "$DOCS/"; fi
           cp doc/*.md "$DOCS/doc/" 2>/dev/null || true

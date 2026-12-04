@@ -277,6 +277,7 @@ else()
 endif()
 message(STATUS "Install prefix: ${CMAKE_INSTALL_PREFIX}")
 message(STATUS " * executable  -> ${V32OPT_INSTALL_BINDIR}")
+message(STATUS " * scripts     -> ${V32OPT_INSTALL_BINDIR} (v32prof.py, v32srcmark.py)")
 message(STATUS " * manual page -> ${V32OPT_INSTALL_MANDIR} (language: ${DEST_LANG})")
 if(V32OPT_INSTALL_DOCDIR)
     message(STATUS " * README      -> ${V32OPT_INSTALL_DOCDIR}")
@@ -288,6 +289,13 @@ endif()
 
 install(TARGETS v32opt
         RUNTIME DESTINATION "${V32OPT_INSTALL_BINDIR}"
+        COMPONENT binaries)
+
+# The helper scripts (Python 3): v32prof.py (line profiles for --profile)
+# and v32srcmark.py (source markers for the stock compiler's output).
+install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/scripts/v32prof.py"
+                 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/v32srcmark.py"
+        DESTINATION "${V32OPT_INSTALL_BINDIR}"
         COMPONENT binaries)
 
 install(FILES "${V32OPT_MAN_SOURCE}"

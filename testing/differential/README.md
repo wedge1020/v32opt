@@ -22,8 +22,11 @@ one: `v32cc/src/v32cc`, `v32as/bin/v32as`, `v32sim/bin/v32sim` and, for Lua,
 `compile` from `ComputerSoftware/DevelopmentTools` (`V32STOCK=...`). No BIOS
 or cartridge packer is needed: the harness wraps the VBIN in a minimal
 `.v32` itself and starts the simulator at the cartridge entry. C is compiled
-in `--standard` syntax (what `v32opt` is written for; v32cc's default
-`.local` labels repeat in every function and defeat the liveness analysis).
+in `--standard` syntax, as it was before `v32opt` learned to scope v32cc's
+default `.local` labels when it reads a file (`.return` becomes
+`.__sc17__return` for the passes, and back again on output; USAGE.md,
+section 10). Both syntaxes now optimize the same; the harness keeps
+`--standard` so that its results stay comparable with earlier runs.
 
 ```bash
 # hand-written C and assembly cases, three configurations (STRICT=1: the
