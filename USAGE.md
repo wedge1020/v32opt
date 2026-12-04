@@ -299,26 +299,32 @@ large program it can take minutes per step.
 
 ## 9. Putting it in your build script
 
-A typical `Make.sh`, with the optimizer optional so a machine without it still
-builds:
+The build scripts that v32as, v32cc and v32lua generate already run v32opt: when it is on the
+`PATH` they build a second, optimized cartridge (`NAMEOpt.v32`) beside the regular one. They
+read three variables, and a hand-written script is easiest to live with if it reads the same:
+`V32OPT` (the optimizer to run, default `v32opt`), `V32OPT_FLAGS` (its options, default `-O3`)
+and `NO_OPT` (any value: no optimized build). For example, a `Make.sh` that keeps the optimizer
+optional, so a machine without it still builds:
 
 ```bash
-OPT_FLAGS="-O3 -floop-unroll-partial-factor=4"
+V32OPT="${V32OPT:-v32opt}"
+V32OPT_FLAGS="${V32OPT_FLAGS:--O3 -floop-unroll-partial-factor=4}"
 
 compile src/main.c -o obj/main.asm || exit 1
 
-if command -v v32opt >/dev/null && [ "$SKIP_V32OPT" != 1 ]; then
+if [ -z "$NO_OPT" ] && command -v "$V32OPT" >/dev/null; then
     # refresh the profile when the program changed (optional)
     scripts/v32prof.py obj/main.asm -o obj/main.prof --frames 600 \
         && PROFILE="--profile obj/main.prof"
-    v32opt obj/main.asm -o obj/mainOpt.asm $OPT_FLAGS $PROFILE && ASM=obj/mainOpt.asm
+    "$V32OPT" obj/main.asm -o obj/mainOpt.asm $V32OPT_FLAGS $PROFILE && ASM=obj/mainOpt.asm
 fi
 
 assemble ${ASM:-obj/main.asm} -o obj/main.vbin
 ```
 
-Build both versions into separate cartridges (`rom.xml` and `rom-opt.xml`) while
-you develop, and compare them.
+`V32OPT_FLAGS=-Os ./Make.sh` then changes the level for one build, and `NO_OPT=1 ./Make.sh`
+leaves the optimizer out. Build both versions into separate cartridges (`rom.xml` and
+`rom-opt.xml`) while you develop, and compare them.
 
 ## 10. Questions and troubleshooting
 

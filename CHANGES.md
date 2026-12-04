@@ -24,6 +24,8 @@ No change to the optimizer's output. Found while writing the v32opt tutorial ser
   and the hints, source markers and `--profile` are mentioned.
 * `testing/differential/README.md` no longer says that v32cc's `.local` labels defeat the liveness analysis (they
   are scoped when the file is read; the harness keeps `--standard` for comparability).
+* USAGE.md section 9 (the build-script example) reads `V32OPT`, `V32OPT_FLAGS` and `NO_OPT`, the variables of the
+  scripts that v32as, v32cc and v32lua generate, instead of its own `OPT_FLAGS` and `SKIP_V32OPT`.
 * **Version**: `20261204-dev`.
 
 ## 20261203-dev
