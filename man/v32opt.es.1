@@ -318,6 +318,29 @@ defecto) significa sin límite.
 Lista separada por comas de nombres de etiquetas de función que nunca
 deben insertarse en línea.
 .TP
+.BR \-fclobbers\-hints ", " \-fno\-clobbers\-hints
+Usar (por defecto) o ignorar las listas
+.B ;@fn F clobbers=
+de la entrada (los registros que una llamada puede cambiar), que permiten a
+las pasadas de promoción mantener valores en registros a través de llamadas.
+.TP
+.BR \-fclobbers\-strict ", " \-fno\-clobbers\-strict
+Estricto: las promociones de una función usan solo registros que su lista
+nombra, así las listas siguen siendo ciertas (siempre activo con
+.BR "\-L lua" ).
+Si no, se puede usar cualquier registro; al final v32opt comprueba que ningún
+llamador guarde un valor vivo en un registro que un llamado cambia ahora, y si
+alguno lo hace se ejecuta de nuevo con
+.B \-\-clobbers\-ignore
+para las funciones afectadas (como mucho 4 veces, luego con
+.BR \-fno\-clobbers\-hints ).
+Las listas de la salida se amplían en consecuencia. Véase
+.IR doc/hints.md .
+.TP
+.BI \-\-clobbers\-ignore= nombre1,nombre2,...
+Leer pero no usar las listas de estas funciones (lo que añade la nueva
+ejecución; varias opciones se suman).
+.TP
 .BI \-fmax\-passes= N
 Limita el bucle iterativo de optimización local a
 .I N

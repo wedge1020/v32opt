@@ -32,6 +32,8 @@ typedef struct {
     AsmNode *entry_end;             // last node of the prologue: loads go right after it
     bool     saved[16];             // registers the function saves/restores
     bool     lua;                   // caller-save ABI (v32lua, v32cc): nothing needs saving
+    unsigned keep;                  // caller-save: registers the function's own ';@fn clobbers=' says it keeps
+                                    // (bit n = Rn); a promotion must not start writing one of them
     bool     can_save;              // a push/pop can be added (every exit is a recognised epilogue, no [SP+k] reaches it)
     int      n_epi;
     AsmNode *epi_first[MAX_EPILOGUES];   // our pops go right before this node, per epilogue

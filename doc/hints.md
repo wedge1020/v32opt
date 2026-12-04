@@ -240,6 +240,35 @@ The exit status is not changed.
 
 `-v` prints `Compiler hints found (calling convention: ...)` when a file has hints.
 
+### Keeping `clobbers=` lists true
+
+A list describes the input. The promote passes can make a function write registers it did not write before, and a
+caller that kept a value in such a register across the call would then read a wrong value. `v32opt` handles this in
+one of two ways:
+
+* **Free** (the default, except with `-L lua`): every function may use any register for its own promotions. After the
+  passes, `v32opt` cuts the code into regions (function labels, labels with a `;@fn` line, every label a `CALL`
+  names), compares what each one writes in the output with what it wrote in the input, and closes the growth over the
+  calls: `est(F)` = the list of `F` plus every register `F` or anything it calls newly writes. A list is broken only if
+  some caller has a value live in such a new register after its `CALL F`. If one is, `v32opt` runs itself again
+  with `--clobbers-ignore=F,...`, adding the broken functions to that option: their lists are still read but not used. Up to 4
+  such reruns; after that, or if a rerun would repeat itself, it runs once more with `-fno-clobbers-hints`. `-v`
+  prints each growth (`clobbers: F may now also change R6`) and each live register that caused it. The `;@fn` lines
+  of the output carry `est(F)`, so a second `v32opt` run reads true lists.
+* **Strict** (`-fclobbers-strict`, always with `-L lua`): a function's own promotions use only registers its list
+  already names, so the lists stay true as written. If the check still finds growth, `v32opt` reruns with
+  `-fno-clobbers-hints`. Strict mode costs speed where the list is tight: the chapter 12 program of the v32cc1
+  tutorial took 1042 cycles for `sum` in strict mode and 656 in free mode.
+
+| Option | |
+|---|---|
+| `-fclobbers-hints` / `-fno-clobbers-hints` | use the lists (default) / read them but ignore them, as for a program without |
+| `-fclobbers-strict` / `-fno-clobbers-strict` | strict mode for every input / only under `-L lua` (default) |
+| `--clobbers-ignore=F,G` | do not use the lists of these functions (what the rerun adds; accumulates) |
+
+A `CALL` counts as what its callee's region writes, not as every register. The check reads the regions flow-insensitively: a register a function saves and restores around its use counts as
+written. No pass removes a `PUSH`/`POP` pair while keeping the write between them, so that is enough.
+
 ## Reserved for later
 
 These are *not* read yet; compilers may write them and old `v32opt`s ignore them.

@@ -1473,14 +1473,19 @@ références sont pondérées par l'imbrication (x8 par niveau) : avec peu de
 registres, les boucles les plus internes gagnent. Une boucle non
 promouvable est écartée seule ; ses boucles imbriquées restent examinées.
 
-*À travers les appels (`-L lua`) :* un `CALL` direct dans la boucle ne l'arrête plus
+*À travers les appels :* un `CALL` direct dans la boucle ne l'arrête plus
 si son appelé a une liste `;@fn F clobbers=` (v32lua en écrit une pour les routines
-d'exécution qu'il a analysées). L'emplacement passe dans un registre hors des
+d'exécution qu'il a analysées, v32cc à partir de `-O1` pour chaque fonction qu'il peut). L'emplacement passe dans un registre hors des
 registres de la boucle et des listes des appelés, si bien que la valeur survit à
 l'appel sans être sauvegardée. Les appels par `__builtin_exec` (fonctions de
 l'utilisateur), par un registre et vers une routine sans liste bloquent toujours la
 boucle. `-fno-promote-loops-calls` désactive cette partie ; `-fno-promote-loops`
 désactive toute la passe.
+Les passes peuvent faire écrire à une fonction des registres que sa liste ne
+nommait pas ; comment `v32opt` garde les listes vraies (une vérification à la fin
+et, si un appelant comptait sur une liste cassée, une nouvelle exécution avec
+`--clobbers-ignore=F` ; `-fclobbers-strict`, `-fno-clobbers-hints`) est décrit dans
+[doc/hints.md](doc/hints.md#keeping-clobbers-lists-true) (en anglais).
 
 ### Convention d'appel : à qui sont les registres ?
 

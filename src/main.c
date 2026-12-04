@@ -1,4 +1,9 @@
 #include "v32opt.h"
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 
 // Global variables
 int   g_inline_call_limit          = -1;
@@ -80,6 +85,7 @@ OptConfig config = {
     .opt_resolve_defines          = true,
     .opt_promote_leaf             = false,
     .opt_promote_loops            = false,
+    .opt_clobbers_hints           = true,
     .opt_promote_loops_calls      = true,
     .opt_promote_regs             = false,
     .opt_loop_invert              = false,
@@ -97,6 +103,33 @@ OptConfig config = {
     printf("  - %s:%-*s%d\n", (name), 24 - (int)strlen(name), "", (count))
 
 // -------------------------------------------------------------------
+// The same command again, with `opt` added (clobbers_verify). A new process: every pass keeps state of its own,
+// so starting over is the only clean way to change how the lists are used.
+static int rerun_with(const char *opt, int argc, char **argv) {
+    char **av = malloc(sizeof(char *) * (size_t)(argc + 2));
+    if (!av) return 1;
+    for (int i = 1; i < argc; i++)
+        if (strcmp(argv[i], opt) == 0) {            // a run with it already broke a list: a bug in v32opt
+            fprintf(stderr, "v32opt: internal error: a ';@fn clobbers=' list was broken even with %s\n", opt);
+            free(av);
+            return 1;
+        }
+    for (int i = 0; i < argc; i++) av[i] = argv[i];
+    av[argc] = (char *)opt;                         // last: an -O level after it would set it back
+    av[argc + 1] = NULL;
+#ifdef _WIN32
+    intptr_t rc = _spawnv(_P_WAIT, argv[0], (const char *const *)av);
+    free(av);
+    return rc < 0 ? 1 : (int)rc;
+#else
+    execv("/proc/self/exe", av);        // Linux; elsewhere (or no /proc) the PATH lookup of argv[0]
+    execvp(argv[0], av);
+    perror("v32opt: cannot run itself again");
+    free(av);
+    return 1;
+#endif
+}
+
 // Main Entry Point
 // -------------------------------------------------------------------
 int main(int argc, char **argv) {
@@ -202,6 +235,7 @@ int main(int argc, char **argv) {
     assign_source_lines(program_ast);
     // Compiler hints (';@' comments): optional facts that lift conservative assumptions
     bool have_hints = hints_parse(program_ast);
+    clobbers_snapshot(program_ast);    // what each function with a clobbers= list writes, before the passes (clobbers_verify)
     // v32lua says so in its header (";@hints 1 abi=caller-save lang=lua"): that is -L lua, unless -L was given
     if (have_hints && hints_header_lua() && !config.lang_explicit && config.lang_mode != LANG_LUA) {
         config.lang_mode = LANG_LUA;
@@ -569,6 +603,23 @@ int main(int argc, char **argv) {
     }
 
     // --- Write Output File ---
+    // A caller that kept a value in a register across a call which may now change it (hints.c, clobbers_verify):
+    // do the whole run again without the lists that were broken (--clobbers-ignore), the others still used; after
+    // four such rounds, or when a strict run broke one, without any list. Slower code, never a wrong cartridge.
+    if (clobbers_verify(program_ast)) {
+        int rounds = 0;
+        for (int i = 1; i < argc; i++) if (strncmp(argv[i], "--clobbers-ignore=", 18) == 0) rounds++;
+        char opt[4200];
+        if (clobbers_strict() || rounds >= 4 || !clobbers_broken()[0])
+            snprintf(opt, sizeof(opt), "-fno-clobbers-hints");
+        else
+            snprintf(opt, sizeof(opt), "--clobbers-ignore=%s", clobbers_broken());
+        if (config.verbose)
+            printf("v32opt: a ';@fn clobbers=' list a caller relied on was broken; optimizing again with %s\n", opt);
+        fflush(stdout);
+        return rerun_with(opt, argc, argv);
+    }
+    clobbers_rewrite(program_ast);
     hints_verify(program_ast);
     varloc_finish(program_ast);        // before --check-vars, which then sees the final records
     int src_problems = config.check_src ? srcmarks_check(program_ast) : 0;

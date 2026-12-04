@@ -2,7 +2,27 @@
 
 ## 20261204-dev
 
-No change to the optimizer's output. Found while writing the v32opt tutorial series of v32ref.
+Found while writing the v32opt tutorial series of v32ref.
+
+* **`clobbers=` lists are kept true.** v32cc now writes `;@fn F clobbers=` (it did not, so its programs never got
+  promote-loops-calls), and a list can stop being true once the promote passes give `F` registers of its own. Under
+  `-L lua` that was prevented by not promoting into registers outside a function's list (now `-fclobbers-strict`, on
+  for every input with that option). For the rest (free mode, the default) any register may be used, and at the end
+  `v32opt` compares what each function and its callees write in the output with the input; if a caller keeps a live
+  value in a register a callee now changes, it runs itself again with `--clobbers-ignore=F,...` (at most 4 times,
+  then `-fno-clobbers-hints`). The output's `;@fn` lines carry the widened lists. doc/hints.md, "Keeping `clobbers=`
+  lists true". Output changes only for inputs with lists: v32lua's output is the same; v32cc's gets faster (C Pong
+  `-O3`: 1735 to 1724 mean cycles per frame, Scroller `-O2`: 11757 to 10817, the same frames).
+  New options: `-f[no-]clobbers-hints`, `-f[no-]clobbers-strict`, `--clobbers-ignore=`.
+  `testing/clobbers` checks it (a function with a call whose list must grow, a caller that relied on a list, every
+  output list re-checked by an independent script).
+* **dce kept the wrong `;@fn` line.** A function's `;@fn` line stands just before its label, so it ends the range of
+  the function before it. When dce removed a function (at `-O3`, one the inliner had pasted everywhere), it removed
+  the next function's line and kept its own: the function that stayed lost its `clobbers=`, `escapes=` and `lines=`
+  in the output (the cartridge was the same; a second v32opt run, or the debugger's view of the function, was not).
+  dce now removes the removed function's line and keeps the next one's.
+
+Nothing else changes the optimized code.
 
 * **`make tests` no longer stops on a machine without v32as and v32sim.** Fifteen of its runners (the ones that
   assemble and run programs through `testing/differential/run.py` or `testing/lua-asm-run/asmrun.py`) failed one by

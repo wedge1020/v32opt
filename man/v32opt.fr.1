@@ -316,6 +316,29 @@ l'intégration. Une valeur négative (par défaut) signifie aucune limite.
 Liste, séparée par des virgules, de noms d'étiquettes de fonctions qui ne
 doivent jamais être intégrées.
 .TP
+.BR \-fclobbers\-hints ", " \-fno\-clobbers\-hints
+Utiliser (par défaut) ou ignorer les listes
+.B ;@fn F clobbers=
+de l'entrée (les registres qu'un appel peut modifier), qui permettent aux
+passes de promotion de garder des valeurs en registre à travers les appels.
+.TP
+.BR \-fclobbers\-strict ", " \-fno\-clobbers\-strict
+Strict : les promotions d'une fonction n'utilisent que des registres que sa
+liste nomme, si bien que les listes restent vraies (toujours actif avec
+.BR "\-L lua" ).
+Sinon tout registre peut servir ; à la fin v32opt vérifie qu'aucun appelant ne
+garde une valeur vivante dans un registre qu'un appelé modifie désormais, et
+sinon se relance avec
+.B \-\-clobbers\-ignore
+pour les fonctions concernées (au plus 4 fois, puis avec
+.BR \-fno\-clobbers\-hints ).
+Les listes de la sortie sont élargies en conséquence. Voir
+.IR doc/hints.md .
+.TP
+.BI \-\-clobbers\-ignore= nom1,nom2,...
+Lire sans les utiliser les listes de ces fonctions (ce qu'ajoute la
+relance ; plusieurs options s'additionnent).
+.TP
 .BI \-fmax\-passes= N
 Plafonne la boucle itérative d'optimisation locale à
 .I N

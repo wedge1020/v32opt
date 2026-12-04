@@ -175,6 +175,7 @@ endif
 	V32OPT=$(CURDIR)/bin/$(TARGET) sh testing/hints/run.sh
 	V32OPT=$(CURDIR)/bin/$(TARGET) sh testing/case-sensitive/run.sh
 	V32OPT=$(CURDIR)/bin/$(TARGET) sh testing/return-label/run.sh
+	V32OPT=$(CURDIR)/bin/$(TARGET) sh testing/clobbers/run.sh
 	V32OPT=$(CURDIR)/bin/$(TARGET) sh testing/srcmarks/run.sh
 	V32OPT=$(CURDIR)/bin/$(TARGET) sh testing/vars/run.sh
 

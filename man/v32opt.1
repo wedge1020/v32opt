@@ -325,6 +325,29 @@ miscompile. Negative (the default) means no limit.
 Comma-separated list of function label names that must never be
 inlined.
 .TP
+.BR \-fclobbers\-hints ", " \-fno\-clobbers\-hints
+Use (default) or ignore the
+.B ;@fn F clobbers=
+lists of the input (the registers a call may change), which let the
+promote passes keep values in registers across calls.
+.TP
+.BR \-fclobbers\-strict ", " \-fno\-clobbers\-strict
+Strict: a function's own promotions use only registers its list names,
+so the lists stay true (always on with
+.BR "\-L lua" ).
+Otherwise any register may be used; at the end v32opt checks that no caller
+keeps a live value in a register a callee now changes, and if one does it
+runs itself again with
+.B \-\-clobbers\-ignore
+for the functions concerned (at most 4 times, then with
+.BR \-fno\-clobbers\-hints ).
+The output's lists are widened to match. See
+.IR doc/hints.md .
+.TP
+.BI \-\-clobbers\-ignore= name1,name2,...
+Read but do not use the lists of these functions (what the rerun adds;
+several options add up).
+.TP
 .BI \-fmax\-passes= N
 Cap the iterative local-optimization loop at
 .I N

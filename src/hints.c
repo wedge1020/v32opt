@@ -274,7 +274,15 @@ static void parse_fn_line(char *rest) {
         }
         else if (strncmp(tok, "clobbers=", 9) == 0) {
             unsigned m;
-            if (parse_reg_set(tok + 9, &m)) { h->clobbers_known = true; h->clobbers = m; }
+            if (parse_reg_set(tok + 9, &m)) {
+                char key[136];
+                snprintf(key, sizeof(key), ",%s,", name);
+                h->clobbers_parsed = true;
+                h->clobbers = m;
+                // -fno-clobbers-hints / --clobbers-ignore (the reruns of clobbers_verify): read, kept for the
+                // output's ';@fn' line, not relied on
+                h->clobbers_known = config.opt_clobbers_hints && !strstr(config.clobbers_ignore, key);
+            }
         }
         else if (strncmp(tok, "returns=", 8) == 0) {
             char *end = NULL;
@@ -461,6 +469,259 @@ int hints_loop_unroll(const AsmNode *l) {
 // a register copy (or otherwise lost the access) has ignored the hint; say so rather
 // than silently shipping it. Returns the number of such nodes.
 // ---------------------------------------------------------------------------
+// ---- clobbers= stays true -----------------------------------------------------------------------------
+// A caller may rely on a callee's ';@fn G clobbers=' list: promote-loops-calls keeps a value in a register the
+// list leaves out across 'CALL G', and so do the cold-call reloads (and, under -L lua, the check dataflow). The
+// list was true of the input; it stops being true when a pass makes G -- or something G calls -- write a register
+// it did not write before. Two ways to keep the output right:
+//
+//   strict (-fclobbers-strict, and always under -L lua): a function's own list binds its own promotions too
+//     (pick_register, FrameInfo.keep), so the lists stay true. Costs the callee: a leaf function whose list is
+//     R0-R2 cannot keep its locals in R3 and up.
+//   free (the default for C): every function may use any register. At the end, est(G) bounds what a call to G
+//     can now change: its list, plus the registers its body writes that it did not write in the input, plus
+//     est() of what it calls, to a fixed point. A register in est(G) but not in G's list that is live after a
+//     'CALL G' (liveness.c) is a value some pass kept there on the strength of the old list: a broken promise.
+//     Then main() redoes the run strict; if even that breaks a list, without the lists (-fno-clobbers-hints).
+//     Otherwise the ';@fn' lines of the output get est() as their lists, so they are still true if the output
+//     is optimized again.
+//
+// The code is cut into regions at every function label (a '__function_' entry, a label with a ';@fn' line) and at
+// every label a CALL names (v32lua's runtime routines call helpers of their own that have no ';@fn' line), the cut
+// made once, on the input. Per region: the registers (R0..R13) it writes in the input and in the output, and the
+// regions it calls. grow*(R) = what R writes now and did not before, plus grow*() of what it calls. Then
+// est(G) = G's list | grow*(G): the list already covered everything G and its callees wrote in the input (that is
+// what the compiler promised), so only new writes can make it wrong. Flow-insensitive: a register saved and
+// restored around its use counts as written; a pass that removed such a save and kept the write would not be seen
+// (none removes PUSH/POP pairs).
+
+typedef struct { char name[128]; unsigned in, out, grow; int *calls; int ncalls, cap; FnHints *h; } ClobRegion;
+static ClobRegion *g_rg;
+static int g_nrg, g_caprg;
+static int *g_rg_hash;                 // open addressing, size g_rg_hsz, -1 empty
+static int g_rg_hsz;
+
+static unsigned str_hash(const char *s) { unsigned h = 2166136261u; while (*s) h = (h ^ (unsigned char)*s++) * 16777619u; return h; }
+static int rg_find(const char *nm) {
+    if (!g_rg_hsz) return -1;
+    for (unsigned i = str_hash(nm) & (unsigned)(g_rg_hsz - 1);; i = (i + 1) & (unsigned)(g_rg_hsz - 1)) {
+        if (g_rg_hash[i] < 0) return -1;
+        if (strcmp(g_rg[g_rg_hash[i]].name, nm) == 0) return g_rg_hash[i];
+    }
+}
+static int rg_add(const char *nm) {
+    int k = rg_find(nm);
+    if (k >= 0) return k;
+    if (g_nrg * 2 >= g_rg_hsz) {                     // grow the table, rehash
+        int nsz = g_rg_hsz ? g_rg_hsz * 2 : 1024;
+        int *nh = malloc(sizeof(int) * (size_t)nsz);
+        if (!nh) return -1;
+        for (int i = 0; i < nsz; i++) nh[i] = -1;
+        for (int j = 0; j < g_nrg; j++)
+            for (unsigned i = str_hash(g_rg[j].name) & (unsigned)(nsz - 1);; i = (i + 1) & (unsigned)(nsz - 1))
+                if (nh[i] < 0) { nh[i] = j; break; }
+        free(g_rg_hash);
+        g_rg_hash = nh;
+        g_rg_hsz = nsz;
+    }
+    if (g_nrg == g_caprg) {
+        int nc = g_caprg ? g_caprg * 2 : 256;
+        ClobRegion *n = realloc(g_rg, sizeof(ClobRegion) * (size_t)nc);
+        if (!n) return -1;
+        g_rg = n;
+        g_caprg = nc;
+    }
+    ClobRegion *r = &g_rg[g_nrg];
+    memset(r, 0, sizeof(*r));
+    safe_str_copy(r->name, nm, sizeof(r->name));
+    r->h = (FnHints *)hints_fn(nm);
+    for (unsigned i = str_hash(nm) & (unsigned)(g_rg_hsz - 1);; i = (i + 1) & (unsigned)(g_rg_hsz - 1))
+        if (g_rg_hash[i] < 0) { g_rg_hash[i] = g_nrg; break; }
+    return g_nrg++;
+}
+
+static bool call_target(const AsmNode *n, char *nm, size_t sz) {
+    if (n->type != OP_CALL || !n->has_dst || n->dst_op.mode != MODE_IMMEDIATE) return false;
+    safe_str_copy(nm, trim((char *)n->dst_op.raw), sz);
+    return nm[0] && (isalpha((unsigned char)nm[0]) || nm[0] == '_' || nm[0] == '.');
+}
+
+static unsigned node_writes(AsmNode *n) {
+    static const char *names[14] = { "R0","R1","R2","R3","R4","R5","R6","R7","R8","R9","R10","R11","R12","R13" };
+    unsigned m = 0;
+    // a CALL counts as what its callee writes (the region it names), not as "everything"
+    if (n->type == OP_LABEL || n->type == OP_OTHER || n->type == OP_CALL) return 0;
+    for (int r = 0; r < 14; r++) if (modifies_register(n, names[r])) m |= 1u << r;
+    return m;
+}
+
+// the region a label starts, or -1 (an ordinary label inside a region)
+static int region_at(const AsmNode *n) {
+    if (n->type != OP_LABEL || is_fn_return_label(n)) return -1;
+    char nm[128];
+    get_label_name(n, nm, sizeof(nm));
+    return rg_find(nm);
+}
+
+// in (snapshot) or out: what each region writes; out also records the calls
+static void walk_regions(AsmNode *head, bool snapshot) {
+    int cur = -1;
+    char nm[128];
+    for (int i = 0; i < g_nrg; i++) { if (snapshot) g_rg[i].in = 0; g_rg[i].out = 0; g_rg[i].ncalls = 0; }
+    for (AsmNode *n = head ? head->next : NULL; n; n = n->next) {
+        int k = region_at(n);
+        if (k >= 0) { cur = k; continue; }
+        if (cur < 0) continue;
+        ClobRegion *r = &g_rg[cur];
+        unsigned w = node_writes(n);
+        if (snapshot) r->in |= w; else r->out |= w;
+        if (!snapshot && call_target(n, nm, sizeof(nm))) {
+            int t = rg_find(nm);
+            if (t < 0) continue;                    // a call nobody listed reaches: the lists did not count on it
+            if (r->ncalls == r->cap) {
+                int nc = r->cap ? r->cap * 2 : 8;
+                int *p = realloc(r->calls, sizeof(int) * (size_t)nc);
+                if (!p) continue;
+                r->calls = p;
+                r->cap = nc;
+            }
+            r->calls[r->ncalls++] = t;
+        }
+    }
+}
+
+// est() of every listed function (FnHints.est)
+static void compute_est(AsmNode *head) {
+    walk_regions(head, false);
+    for (int i = 0; i < g_nrg; i++) g_rg[i].grow = g_rg[i].out & ~g_rg[i].in & 0x3FFFu;
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (int i = 0; i < g_nrg; i++)
+            for (int j = 0; j < g_rg[i].ncalls; j++) {
+                unsigned g = g_rg[i].grow | g_rg[g_rg[i].calls[j]].grow;
+                if (g != g_rg[i].grow) { g_rg[i].grow = g; changed = true; }
+            }
+    }
+    for (int i = 0; i < g_fn_n; i++) g_fn[i].est = g_fn[i].clobbers;
+    for (int i = 0; i < g_nrg; i++)
+        if (g_rg[i].h && g_rg[i].h->clobbers_parsed) g_rg[i].h->est = g_rg[i].h->clobbers | g_rg[i].grow;
+}
+
+void clobbers_snapshot(AsmNode *head) {
+    // the regions: function labels, labels with a ';@fn' line, and every label a CALL names
+    char nm[128];
+    bool any = false;
+    for (int i = 0; i < g_fn_n; i++) if (g_fn[i].clobbers_parsed) any = true;
+    if (!any) return;                                // no list to keep true
+    for (AsmNode *n = head ? head->next : NULL; n; n = n->next) {
+        if (n->type == OP_LABEL && !is_fn_return_label(n)) {
+            get_label_name(n, nm, sizeof(nm));
+            if ((strncmp(nm, "__function_", 11) == 0) || strcmp(nm, "__global_scope_initialization") == 0 || hints_fn(nm))
+                rg_add(nm);
+        } else if (call_target(n, nm, sizeof(nm))) {
+            rg_add(nm);
+        }
+    }
+    walk_regions(head, true);
+}
+
+bool clobbers_strict(void) {
+    return config.opt_clobbers_strict || config.lang_mode == LANG_LUA;
+}
+
+static char g_broken[4096];
+const char *clobbers_broken(void) { return g_broken; }
+
+static void note_broken(const char *name) {
+    char key[136];
+    snprintf(key, sizeof(key), ",%s,", name);
+    char wrapped[sizeof(g_broken) + 2];
+    snprintf(wrapped, sizeof(wrapped), ",%s,", g_broken);
+    if (strstr(wrapped, key)) return;
+    size_t L = strlen(g_broken);
+    snprintf(g_broken + L, sizeof(g_broken) - L, "%s%s", L ? "," : "", name);
+}
+
+static bool g_est_done;
+int clobbers_verify(AsmNode *head) {
+    g_broken[0] = 0;
+    g_est_done = false;
+    if (g_fn_n == 0) return 0;
+    compute_est(head);
+    g_est_done = true;
+    if (!config.opt_clobbers_hints) return 0;
+    int grown = 0;
+    for (int i = 0; i < g_fn_n; i++) {
+        FnHints *h = &g_fn[i];
+        if (!h->clobbers_known || h->est == h->clobbers) continue;
+        grown++;
+        if (config.verbose) {
+            printf("clobbers: %s may now also change", h->name);
+            for (int r = 0; r < 14; r++) if (((h->est & ~h->clobbers) >> r) & 1u) printf(" R%d", r);
+            printf("\n");
+        }
+    }
+    if (!grown) return 0;
+    if (clobbers_strict()) return grown;            // strict: the lists had to stay true
+    // free: only a value kept in a register across a call that may now change it is wrong
+    static const char *names[11] = { "R0","R1","R2","R3","R4","R5","R6","R7","R8","R9","R10" };
+    int bad = 0;
+    liveness_begin(head);
+    for (AsmNode *n = head ? head->next : NULL; n; n = n->next) {
+        if (n->type != OP_CALL) continue;
+        const FnHints *c = hints_fn_of_call(n);
+        if (!c || !c->clobbers_known) continue;
+        unsigned extra = c->est & ~c->clobbers;
+        for (int r = 1; r <= 10; r++) {
+            if (!((extra >> r) & 1u)) continue;
+            if (reg_dead_from(n->next, names[r])) continue;
+            bad++;
+            note_broken(c->name);
+            if (config.verbose)
+                printf("clobbers: R%d is live across a call of %s (input line %d), which may now change it\n",
+                       r, c->name, n->src_line);
+        }
+    }
+    liveness_end();
+    return bad;
+}
+
+// The ';@fn' lines of the output: clobbers= becomes est() (free mode: a function may have grown).
+void clobbers_rewrite(AsmNode *head) {
+    if (!g_est_done) return;
+    for (AsmNode *n = head ? head->next : NULL; n; n = n->next) {
+        if (n->type != OP_OTHER) continue;
+        const char *p = n->raw;
+        while (*p == ' ' || *p == '\t') p++;
+        if (strncmp(p, ";@fn ", 5) != 0) continue;
+        char name[128];
+        int k = 0;
+        const char *q = p + 5;
+        while (*q && *q != ' ' && *q != '\t' && k < 127) name[k++] = *q++;
+        name[k] = 0;
+        const FnHints *h = hints_fn(name);
+        if (!h || !h->clobbers_parsed || h->est == h->clobbers) continue;
+        const char *t = strstr(p, " clobbers=");
+        if (!t) continue;
+        const char *e = t + 10;
+        while (*e && *e != ' ' && *e != '\t') e++;
+        char list[96] = "", buf[2048];
+        size_t L = 0;
+        for (int r = 0; r < 14; ) {
+            if (!((h->est >> r) & 1u)) { r++; continue; }
+            int s = r;
+            while (r + 1 < 14 && ((h->est >> (r + 1)) & 1u)) r++;
+            L += (size_t)snprintf(list + L, sizeof(list) - L, "%s", L ? "," : "");
+            L += (size_t)(s == r ? snprintf(list + L, sizeof(list) - L, "R%d", s)
+                                 : snprintf(list + L, sizeof(list) - L, "R%d-R%d", s, r));
+            r++;
+        }
+        snprintf(buf, sizeof(buf), "%.*s clobbers=%s%s", (int)(t - n->raw), n->raw, list[0] ? list : "none", e);
+        node_set_raw(n, buf);
+    }
+}
+
 int hints_verify(AsmNode *head) {
     int bad = 0;
     for (AsmNode *n = head ? head->next : NULL; n; n = n->next) {

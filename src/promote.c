@@ -1042,10 +1042,27 @@ static bool sp_operands_clear_of_saves(const FrameInfo *fi, AsmNode *limit) {
     return true;
 }
 
+// The registers that the function containing `n` promises to keep, by its own ';@fn F clobbers=' list
+// (bit n = Rn, R0..R13): its callers rely on that list (promote-loops-calls, the cold-call reloads, the
+// -L lua check dataflow). Strict mode (hints.c, clobbers_strict): under a caller-save ABI -- where a
+// promotion adds no PUSH/POP -- none of them may become a promotion's register. In free mode the
+// promotion may, and clobbers_verify checks at the end that no caller relied on it. 0 when no list.
+static unsigned own_keep_mask(const AsmNode *n) {
+    for (; n; n = n->prev) {
+        if (!is_function_entry(n)) continue;
+        char lbl[128];
+        get_label_name(n, lbl, sizeof(lbl));
+        const FnHints *h = hints_fn(lbl);
+        return (h && h->clobbers_known) ? (~h->clobbers & 0x3FFFu) : 0;
+    }
+    return 0;
+}
+
 static void frame_info(FrameInfo *fi, AsmNode *anchor, AsmNode *first, AsmNode *limit) {
     memset(fi, 0, sizeof(*fi));
     fi->entry_end = anchor;
     fi->lua = abi_caller_save();        // caller-save ABI (v32lua, v32cc): no register needs saving
+    if (fi->lua && clobbers_strict()) fi->keep = own_keep_mask(anchor);
     for (AsmNode *n = anchor->next; n && n != limit; n = n->next) {
         if (n->type == OP_OTHER) continue;
         int r;
@@ -1151,6 +1168,7 @@ static int pick_register(AsmNode *at, RegionInfo *ri, const FrameInfo *fi, bool 
     for (int pass = 0; pass < 2; pass++) {
         for (int r = PROMOTE_FIRST_REG; r <= PROMOTE_LAST_REG; r++) {
             if (ri->reg_used[r]) continue;
+            if (fi->lua && ((fi->keep >> r) & 1u)) continue;     // its own clobbers= list says it keeps r
             bool is_saved = fi->lua || fi->saved[r];
             if (pass == 0 && !is_saved) continue;
             if (pass == 1) {
@@ -1851,6 +1869,7 @@ int pass_promote_loop_registers(AsmNode *head) {
             } else {
                 memset(&fi, 0, sizeof(fi));
                 fi.lua = (config.lang_mode == LANG_LUA);
+                if (fi.lua && clobbers_strict()) fi.keep = own_keep_mask(entry);
                 fi_ok = fi.lua;
             }
         }
@@ -1981,7 +2000,7 @@ int pass_promote_loop_registers(AsmNode *head) {
             char elbl[128];
             get_label_name(entry, elbl, sizeof(elbl));
             const FnHints *own = hints_fn(elbl);
-            if (own && own->clobbers_known && fi.lua)
+            if (own && own->clobbers_known && fi.lua && clobbers_strict())
                 for (int r = 0; r < 16; r++) if (!((own->clobbers >> r) & 1u)) ri.reg_used[r] = true;
         }
         int promoted_calls_regs[SLOT_COUNT], n_pcr = 0;
@@ -2147,6 +2166,7 @@ bool promote_loop_frame(FrameInfo *fi, AsmNode *n) {
     }
     memset(fi, 0, sizeof(*fi));
     fi->lua = (config.lang_mode == LANG_LUA);
+    if (fi->lua && clobbers_strict()) fi->keep = own_keep_mask(entry);
     return fi->lua;
 }
 

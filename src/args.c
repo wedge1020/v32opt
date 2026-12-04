@@ -131,6 +131,8 @@ static bool handle_f_arg(const char *arg, OptConfig *cfg, int *max_passes) {
         else if (strcmp(name, "promote-leaf") == 0) cfg->opt_promote_leaf = false;
         else if (strcmp(name, "promote-loops") == 0) cfg->opt_promote_loops = false;
         else if (strcmp(name, "promote-loops-calls") == 0) cfg->opt_promote_loops_calls = false;
+        else if (strcmp(name, "clobbers-hints") == 0) cfg->opt_clobbers_hints = false;
+        else if (strcmp(name, "clobbers-strict") == 0) cfg->opt_clobbers_strict = false;
         else if (strcmp(name, "loop-invert") == 0) cfg->opt_loop_invert = false;
         else if (strcmp(name, "loop-unroll") == 0) cfg->opt_loop_unroll = false;
         else if (strcmp(name, "loop-index") == 0) cfg->opt_loop_index = false;
@@ -189,6 +191,8 @@ static bool handle_f_arg(const char *arg, OptConfig *cfg, int *max_passes) {
     else if (strcmp(arg, "promote-leaf") == 0) cfg->opt_promote_leaf = true;
     else if (strcmp(arg, "promote-loops") == 0) cfg->opt_promote_loops = true;
     else if (strcmp(arg, "promote-loops-calls") == 0) cfg->opt_promote_loops_calls = true;
+    else if (strcmp(arg, "clobbers-hints") == 0) cfg->opt_clobbers_hints = true;
+    else if (strcmp(arg, "clobbers-strict") == 0) cfg->opt_clobbers_strict = true;
     else if (strcmp(arg, "loop-invert") == 0) cfg->opt_loop_invert = true;
     else if (strcmp(arg, "loop-unroll") == 0) cfg->opt_loop_unroll = true;
     else if (strcmp(arg, "loop-index") == 0) cfg->opt_loop_index = true;
@@ -254,7 +258,9 @@ void print_usage(const char *prog_name)
     fprintf(stdout, "  promote-loops, omit-frame-pointers, peephole-compiler-myopia,\n");
     fprintf(stdout, "  peephole-zero-test, peephole-dead-regs, peephole-copies,\n  peephole-repeat-imm,\n");
     fprintf(stdout, "  loop-invert, loop-unroll, loop-index, loop-strength,\n  loop-unroll-partial, lua-loop-var (-L lua)\n");
-    fprintf(stdout, "  promote-loops-calls      (part of promote-loops, on with it) loops whose CALLs keep\n                           a register (';@fn F clobbers='); -fno-promote-loops-calls: CALL-free loops only\n\n");
+    fprintf(stdout, "  promote-loops-calls      (part of promote-loops, on with it) loops whose CALLs keep\n                           a register (';@fn F clobbers='); -fno-promote-loops-calls: CALL-free loops only\n");
+    fprintf(stdout, "  clobbers-hints           (on) read ';@fn F clobbers=' lists; -fno-clobbers-hints ignores them\n");
+    fprintf(stdout, "  clobbers-strict          (off; on under -L lua) a function's own list also limits the registers its\n                           promotions may use. Off: any register; when that breaks a list a caller relied on,\n                           v32opt reruns itself without the lists that broke (--clobbers-ignore=F,G), after four\n                           rounds (or a strict run that broke one) with -fno-clobbers-hints\n\n");
     fprintf(stdout, "Loop tuning (-f<name>=N):\n");
     fprintf(stdout, "  loop-unroll-max-trips=N          Most iterations unrolled completely (16)\n");
     fprintf(stdout, "  loop-unroll-max-size=N           Most instructions in a fully unrolled loop (96)\n");
@@ -314,6 +320,7 @@ void process_args(int argc, char **argv, OptConfig *cfg,
         {"strip-src",    no_argument,       NULL, 'S'},
         {"check-src",    no_argument,       NULL, 'C'},
         {"check-vars",   no_argument,       NULL, 1003},
+        {"clobbers-ignore", required_argument, NULL, 1004},
         {NULL, 0, NULL, 0}
     };
 
@@ -386,6 +393,11 @@ void process_args(int argc, char **argv, OptConfig *cfg,
             case 'S': cfg->strip_src = true; break;
             case 'C': cfg->check_src = true; break;
             case 1003: cfg->check_vars = true; break;
+            case 1004: {                // --clobbers-ignore=F,G (several add up)
+                size_t L = strlen(cfg->clobbers_ignore);
+                snprintf(cfg->clobbers_ignore + L, sizeof(cfg->clobbers_ignore) - L, ",%s,", optarg);
+                break;
+            }
 
             case 'P':
                 g_profile_file = optarg;

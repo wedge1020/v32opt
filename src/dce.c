@@ -777,6 +777,31 @@ int opt_dce (AsmNode *head)
             // Remove all nodes in this function's range
             AsmNode *sweep_curr = funcs[i].start_node;
             AsmNode *sweep_end = funcs[i].end_node;
+            // BUG FIX: a function's ';@fn' line stands before its label, so it is at the END of the range
+            // of the function before it. The sweep removed the next function's line (keeping that
+            // function without its clobbers=/escapes=/lines= hints) and left the removed function's.
+            // Keep the trailing ';@fn' lines (and whatever follows them) for the next function, and
+            // remove this function's own one before its label.
+            for (AsmNode *t = sweep_end; t && t != sweep_curr && t->type == OP_OTHER; t = t->prev) {
+                const char *r = t->raw;
+                while (*r == ' ' || *r == '\t') r++;
+                if (*r && *r != ';') break;
+                if (strncmp(r, ";@fn ", 5) == 0) sweep_end = t->prev;
+            }
+            if (sweep_curr && sweep_curr->type == OP_LABEL) {
+                char own[256];
+                get_label_name(sweep_curr, own, sizeof(own));
+                size_t L = strlen(own);
+                for (AsmNode *t = sweep_curr->prev, *pv; t && t->type == OP_OTHER; t = pv) {
+                    pv = t->prev;
+                    const char *r = t->raw;
+                    while (*r == ' ' || *r == '\t') r++;
+                    if (*r && *r != ';') break;
+                    if (L && strncmp(r, ";@fn ", 5) == 0 && strncmp(r + 5, own, L) == 0 &&
+                        (r[5 + L] == 0 || r[5 + L] == ' ' || r[5 + L] == '\t'))
+                        remove_node(t);
+                }
+            }
 
             while (sweep_curr) {
                 AsmNode *next = sweep_curr->next;

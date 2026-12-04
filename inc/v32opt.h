@@ -142,6 +142,9 @@ typedef struct {
     int      opt_inline_max_body_ins;
     bool     opt_promote_leaf;
     bool     opt_promote_loops;
+    bool     opt_clobbers_strict;       // a function's own clobbers= list also binds its own promotions (-fclobbers-strict; always under -L lua)
+    char     clobbers_ignore[4096];     // --clobbers-ignore=F,G: these functions' lists are not used (the rerun of clobbers_verify)
+    bool     opt_clobbers_hints;        // read ';@fn F clobbers=' (-fno-clobbers-hints: ignore them; also the retry of a run that broke one)
     bool     opt_promote_loops_calls;   // promote-loops: also loops with hot direct CALLs to ';@fn clobbers=' callees (-fno-promote-loops-calls)
     bool     opt_promote_regs;
     bool     opt_loop_invert;

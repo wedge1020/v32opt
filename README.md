@@ -1509,13 +1509,17 @@ registers for every candidate the innermost loops' variables win. A loop
 that cannot be promoted (it contains a `CALL`, a `RET`, ...) is skipped
 on its own; loops nested inside it are still considered.
 
-*Across calls (`-L lua`):* a direct `CALL` in the loop no longer ends it when its
+*Across calls:* a direct `CALL` in the loop no longer ends it when its
 callee has a `;@fn F clobbers=` list (v32lua writes one for the runtime routines it
-has analysed). The slot goes in a register outside the loop's own registers and the
+has analysed, v32cc at `-O1` and up for every function it can). The slot goes in a register outside the loop's own registers and the
 callees' lists, so the value survives the call without being saved. Calls through
 `__builtin_exec` (user functions), through a register, and to a routine without a
 list still block the loop. `-fno-promote-loops-calls` turns this part off;
 `-fno-promote-loops` turns off the whole pass.
+The passes can make a function write registers its list did not name; how `v32opt`
+keeps the lists true (a check at the end and, if a caller relied on a broken list,
+a rerun with `--clobbers-ignore=F`; `-fclobbers-strict`, `-fno-clobbers-hints`) is in
+[doc/hints.md](doc/hints.md#keeping-clobbers-lists-true).
 
 ### Calling convention: whose registers are they?
 
@@ -1546,8 +1550,9 @@ programs). So outside `-L lua`:
 
 `-L lua` is **caller-save** (v32lua spills around calls and its callees
 clobber freely; `R0`, `R2` and `R3` return values), so nothing needs saving.
-v32cc, which also clobbers freely, is handled as the stock compiler: a
-needless push/pop pair, but never a wrong result.
+v32cc, which also clobbers freely, says so with `;@hints 1 abi=caller-save` at `-O1`
+and up; without that header it is handled as the stock compiler: a needless
+push/pop pair, but never a wrong result.
 
 ### What keeps a slot in memory
 

@@ -60,12 +60,16 @@ typedef struct {
     bool            escapes_all;     // ... and it said 'all' (or the list was unusable)
     bool            any_escaped;     // at least one slot is listed
     unsigned char   escaped[256];    // BP-relative word offset + 128 -> 1 if its address is taken
-    bool            clobbers_known;  // a 'clobbers=' attribute was given (and could be read)
+    bool            clobbers_known;  // a 'clobbers=' attribute was given (and could be read), and may be used
+    bool            clobbers_parsed; // ... given and read, used or not (-fno-clobbers-hints, --clobbers-ignore)
     unsigned        clobbers;        // ... bit n = Rn may be written by a call to this function (and what it calls)
     bool            returns_known;   // a 'returns=' attribute was given (v32lua: at most N values come back, R0/R2/R3 first)
     int             returns;         // ... N, the most values any return of the function produces (0 or more)
     bool            nonzero;         // 'nonzero': R0 is never 0 when the call returns (v32lua's __malloc)
     int             line_lo, line_hi;    // 'lines=A..B': the function's source range (0: not given)
+    unsigned        wrote_in;        // clobbers_snapshot: the registers (R0..R13) its body wrote in the input
+    unsigned        wrote_out;       // clobbers_verify: ... and in the output
+    unsigned        est;             // ... what a call to it can change now (its list, new writes, callees' est)
 } FnHints;
 
 // Facts about a counted loop from ';@loop kind=for counter=-9 limit=-7 step=-8 stepval=1 from=1 to=200'.
@@ -97,6 +101,11 @@ bool           hints_fn_slot_escapes (const FnHints *, int bp_offset);
 bool           node_is_volatile(const AsmNode *);
 int            hints_static_heat (const AsmNode *loop_label);    // -1 cold, 0 unknown, +1 hot: from ';@loop' / the function's ';@fn' (profile.c adds the measured one)
 int            hints_loop_unroll (const AsmNode *loop_label);    // 0: no request, 1: nounroll, N >= 2: unroll N, HINT_UNROLL_FULL: as far as possible
+void           clobbers_snapshot(AsmNode *head);      // after hints_parse: what each function with a clobbers= list writes now
+int            clobbers_verify (AsmNode *head);        // before output: >0 when a list a caller relied on was broken (main reruns)
+const char    *clobbers_broken (void);                 // ... the functions whose lists were broken, "F,G"
+void           clobbers_rewrite(AsmNode *head);        // the output's ';@fn' lines get the lists as they are now
+bool           clobbers_strict (void);                 // lists bind their own function (-fclobbers-strict, -L lua)
 int            hints_verify    (AsmNode *head);        // safety net before output: warns about a volatile access a pass turned into a non-access
 
 #endif

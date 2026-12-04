@@ -1447,14 +1447,19 @@ reentra). Las referencias se ponderan por el anidamiento (x8 por nivel),
 así que con pocos registros ganan los bucles más internos. Un bucle que
 no se puede promover se omite solo; los anidados se siguen considerando.
 
-*A través de llamadas (`-L lua`):* un `CALL` directo en el bucle ya no lo corta si
+*A través de llamadas:* un `CALL` directo en el bucle ya no lo corta si
 su destino tiene una lista `;@fn F clobbers=` (v32lua escribe una para las rutinas
-de ejecución que ha analizado). La posición pasa a un registro fuera de los
+de ejecución que ha analizado, v32cc desde `-O1` para cada función que puede). La posición pasa a un registro fuera de los
 registros del propio bucle y de las listas de los llamados, de modo que el valor
 sobrevive a la llamada sin guardarse. Las llamadas mediante `__builtin_exec`
 (funciones del usuario), mediante un registro y a una rutina sin lista siguen
 bloqueando el bucle. `-fno-promote-loops-calls` desactiva esta parte;
 `-fno-promote-loops` desactiva toda la pasada.
+Las pasadas pueden hacer que una función escriba registros que su lista no
+nombraba; cómo `v32opt` mantiene ciertas las listas (una comprobación al final y,
+si un llamador contaba con una lista rota, una nueva ejecución con
+`--clobbers-ignore=F`; `-fclobbers-strict`, `-fno-clobbers-hints`) está en
+[doc/hints.md](doc/hints.md#keeping-clobbers-lists-true) (en inglés).
 
 ### Convención de llamada: ¿de quién son los registros?
 
