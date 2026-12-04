@@ -577,6 +577,24 @@ int main(int argc, char **argv) {
         }
     }
 
+    // A caller that kept a value in a register across a call which may now change it (hints.c, clobbers_verify):
+    // do the whole run again without the lists that were broken (--clobbers-ignore), the others still used; after
+    // four such rounds, or when a strict run broke one, without any list. Slower code, never a wrong cartridge.
+    // Before the statistics: a run that is done again reports nothing of its own (-t, -v's totals), so the
+    // counts printed are those of the output that is written.
+    if (clobbers_verify(program_ast)) {
+        int rounds = 0;
+        for (int i = 1; i < argc; i++) if (strncmp(argv[i], "--clobbers-ignore=", 18) == 0) rounds++;
+        char opt[4200];
+        if (clobbers_strict() || rounds >= 4 || !clobbers_broken()[0])
+            snprintf(opt, sizeof(opt), "-fno-clobbers-hints");
+        else
+            snprintf(opt, sizeof(opt), "--clobbers-ignore=%s", clobbers_broken());
+        if (config.verbose)
+            printf("v32opt: a ';@fn clobbers=' list a caller relied on was broken; optimizing again with %s\n", opt);
+        fflush(stdout);
+        return rerun_with(opt, argc, argv);
+    }
     // --- Final Statistics ---
     if (config.verbose) {
         printf("\nOptimization complete: %d total optimizations applied.\n", total_opts);
@@ -603,22 +621,6 @@ int main(int argc, char **argv) {
     }
 
     // --- Write Output File ---
-    // A caller that kept a value in a register across a call which may now change it (hints.c, clobbers_verify):
-    // do the whole run again without the lists that were broken (--clobbers-ignore), the others still used; after
-    // four such rounds, or when a strict run broke one, without any list. Slower code, never a wrong cartridge.
-    if (clobbers_verify(program_ast)) {
-        int rounds = 0;
-        for (int i = 1; i < argc; i++) if (strncmp(argv[i], "--clobbers-ignore=", 18) == 0) rounds++;
-        char opt[4200];
-        if (clobbers_strict() || rounds >= 4 || !clobbers_broken()[0])
-            snprintf(opt, sizeof(opt), "-fno-clobbers-hints");
-        else
-            snprintf(opt, sizeof(opt), "--clobbers-ignore=%s", clobbers_broken());
-        if (config.verbose)
-            printf("v32opt: a ';@fn clobbers=' list a caller relied on was broken; optimizing again with %s\n", opt);
-        fflush(stdout);
-        return rerun_with(opt, argc, argv);
-    }
     clobbers_rewrite(program_ast);
     hints_verify(program_ast);
     varloc_finish(program_ast);        // before --check-vars, which then sees the final records

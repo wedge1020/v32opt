@@ -4,6 +4,9 @@
 
 Found while writing the v32opt tutorial series of v32ref.
 
+* **`-t` and `-v`'s totals count the run that is written.** When a broken `clobbers=` list makes `v32opt` optimize
+  again, the first run printed its own `-t` table and `Trigger count:` line too, so `-t` gave two tables and scripts
+  that read the count (v32ref's `findstep.sh`) got two numbers. The check now comes before the statistics.
 * **`returns=0` in C mode.** With a `;@hints` header, R0 is not live at a `RET` whose functions all carry
   `;@fn F returns=0` (v32cc writes it on void functions). Before, R0 counted as returned at every `RET`, so
   `loop-unroll-partial` (whose guard needs R0 dead at the loop's end) refused every loop of a void function. v32ref's
