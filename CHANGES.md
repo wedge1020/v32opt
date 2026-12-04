@@ -4,6 +4,10 @@
 
 Found while writing the v32opt tutorial series of v32ref.
 
+* **`returns=0` in C mode.** With a `;@hints` header, R0 is not live at a `RET` whose functions all carry
+  `;@fn F returns=0` (v32cc writes it on void functions). Before, R0 counted as returned at every `RET`, so
+  `loop-unroll-partial` (whose guard needs R0 dead at the loop's end) refused every loop of a void function. v32ref's
+  chapter 13 `brighten` at `-O3`: 655 to 514 cycles per call. `testing/clobbers` checks it with and without the hint.
 * **`clobbers=` lists are kept true.** v32cc now writes `;@fn F clobbers=` (it did not, so its programs never got
   promote-loops-calls), and a list can stop being true once the promote passes give `F` registers of its own. Under
   `-L lua` that was prevented by not promoting into registers outside a function's list (now `-fclobbers-strict`, on
