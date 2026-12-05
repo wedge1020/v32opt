@@ -1,7 +1,7 @@
 .\" -*- coding: UTF-8 -*-
 .\" Traduction française de man/v32opt.1. `make version` met à jour la
 .\" date et la version de la ligne .TH ci-dessous.
-.TH V32OPT 1 "décembre 2026" "v32opt 20261204-dev" "Commandes de l'utilisateur"
+.TH V32OPT 1 "décembre 2026" "v32opt 20261205-dev" "Commandes de l'utilisateur"
 .SH NOM
 v32opt \- optimise du code assembleur Vircon32
 .SH SYNOPSIS
@@ -358,8 +358,10 @@ relancez avec des valeurs croissantes de
 .I N
 jusqu'à ce que la sortie casse ; la
 .IR N -ième
-transformation appliquée, dans l'ordre du programme et toutes passes
-confondues, est celle qu'il faut examiner, et
+transformation appliquée, comptées dans l'ordre où
+.B v32opt
+les fait (passe après passe, tour après tour ; dans l'ordre du programme
+seulement au sein d'une passe), est celle qu'il faut examiner, et
 .B \-d
 la nommera dans la sortie. Le compte rendu final de
 .B \-v

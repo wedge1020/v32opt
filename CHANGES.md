@@ -1,5 +1,20 @@
 # v32opt changes
 
+## 20261205-dev
+
+Found while writing chapters 14 and 15 of the v32opt tutorial series of v32ref.
+
+* **Data after a function no longer blocks it.** A table under an ordinary label after a function (as hand-written
+  assembly lays them out) was counted as part of that function. When the function's code named the label
+  (`mov R0, _table`), it looked like a second way into the code, so none of its frame words were promoted and, in some
+  functions, the frame stayed. A function now ends at a data label that no instruction follows before the next
+  function. Data with code after it stays in the range. Compiled output is not affected: compilers put their data
+  under `__literal_` labels, which already ended a function. `testing/data-trailing` checks both cases.
+* **`--trigger-max` is described as it counts.** `--help`, the READMEs, the Spanish and French manual pages and USAGE
+  said or suggested the changes are numbered in program order across all passes. They are numbered in the order
+  v32opt makes them: pass after pass, round after round, in program order only within one pass.
+* **Version**: `20261205-dev`.
+
 ## 20261204-dev
 
 Found while writing the v32opt tutorial series of v32ref.

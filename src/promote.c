@@ -455,6 +455,31 @@ static bool is_call_target(const char *lbl) {
     return bsearch(&key, g_call_tgt, (size_t)g_call_tgt_n, sizeof(char *), cmp_cstr) != NULL;
 }
 
+// -------------------------------------------------------------------
+// Does LABEL start the data that trails the code: a data directive follows it, and no instruction
+// follows before the next function (or the end of the file)? Hand-written assembly puts its tables
+// under ordinary labels after a function. Inside the range, such a label is one the function's own
+// instructions name ("MOV R0, _table"), which promote_labels_private() takes for a second way into
+// the code, so nothing in the function was promoted. Data with instructions after it (a table in
+// the middle of a function, jumped over or reached through a register) stays in the range.
+// -------------------------------------------------------------------
+static bool is_trailing_data_label(AsmNode *label) {
+    bool data = false;
+    for (AsmNode *n = label->next; n; n = n->next) {
+        if (n->type == OP_LABEL) {
+            char lbl[128];
+            get_label_name(n, lbl, sizeof(lbl));
+            if (is_function_entry(n) || strncmp(lbl, "__literal_", 10) == 0 || is_call_target(lbl))
+                break;
+        } else if (n->type == OP_OTHER) {
+            if (is_data_directive_node(n)) data = true;
+        } else {
+            return false;
+        }
+    }
+    return data;
+}
+
 // The last node belonging to the function whose entry label is `entry`.
 static AsmNode *function_last(AsmNode *entry) {
     bounds_for(entry);
@@ -468,7 +493,8 @@ static AsmNode *function_last(AsmNode *entry) {
             char lbl[128];
             get_label_name(s, lbl, sizeof(lbl));
             if (is_function_entry(s) || strncmp(lbl, "__literal_", 10) == 0 ||
-                (skip[0] && strcmp(lbl, skip) == 0) || is_call_target(lbl)) {
+                (skip[0] && strcmp(lbl, skip) == 0) || is_call_target(lbl) ||
+                is_trailing_data_label(s)) {
                 break;
             }
         }

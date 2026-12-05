@@ -1658,8 +1658,9 @@ deja intacto, como si nunca hubiera coincidido. Omítela (o pasa un `N`
 negativo) para no tener límite. Es la herramienta principal para
 localizar por bisección una compilación errónea: vuelve a ejecutar con
 valores crecientes de `N` hasta que la salida se rompa — la `N`-ésima
-transformación aplicada, en el orden del programa a través de todas las
-pasadas, es la que hay que examinar. Combínala con `-d` para que el
+transformación aplicada, contadas en el orden en que `v32opt` las hace
+(pasada tras pasada, ronda tras ronda; en el orden del programa solo
+dentro de una pasada), es la que hay que examinar. Combínala con `-d` para que el
 culpable aparezca nombrado en el propio archivo de salida, y con `-v` para
 obtener un informe final de cuántas transformaciones se usaron.
 

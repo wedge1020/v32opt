@@ -130,8 +130,9 @@ found the guilty pass: keep it off in your build and please report it with the
 `game.asm` that triggers it.
 
 **Step 3 (optional): find the exact change.** `--trigger-max=N` lets only the first
-N transformations happen. Raise N until the bug appears; the last one applied is
-the culprit. Add `-d` and every changed place is marked in the output with a
+N transformations happen, counted in the order v32opt makes them (pass after pass,
+not from the top of the file down). Raise N until the bug appears; the last one
+applied is the culprit. Add `-d` and every changed place is marked in the output with a
 `; [DEBUG pass-name]` comment so you can find it.
 
 ```bash

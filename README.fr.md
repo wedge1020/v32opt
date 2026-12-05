@@ -1685,8 +1685,9 @@ intact, comme s'il n'avait jamais correspondu. Omettez-la (ou passez un
 `N` négatif) pour ne pas avoir de limite. C'est l'outil principal pour
 localiser par bissection une compilation erronée : relancez avec des
 valeurs croissantes de `N` jusqu'à ce que la sortie casse — la
-`N`-ième transformation appliquée, dans l'ordre du programme et toutes
-passes confondues, est celle qu'il faut examiner. Combinez-la avec `-d`
+`N`-ième transformation appliquée, comptées dans l'ordre où `v32opt` les fait
+(passe après passe, tour après tour ; dans l'ordre du programme
+seulement au sein d'une passe), est celle qu'il faut examiner. Combinez-la avec `-d`
 pour que la coupable soit nommée directement dans le fichier de sortie,
 et avec `-v` pour obtenir un compte rendu final du nombre de
 transformations utilisées.

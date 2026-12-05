@@ -1723,8 +1723,9 @@ nodes,  in-place rewrites,  spliced  loads/stores)  have been  committed,
 every later candidate is left untouched  as if it had never matched. Omit
 (or pass a negative `N`) for  unlimited. The primary tool for bisecting a
 miscompile: re-run  with increasing `N`  until the output breaks  — the
-`N`th transform applied,  in program order across all passes,  is the one
-to inspect.  Combine with  `-d` to  have the culprit  named right  in the
+`N`th transform applied,  counted in  the order `v32opt`  makes them (pass
+after pass,  round after  round; in  program order  only within  one pass),
+is the one to inspect.  Combine with  `-d` to  have the culprit  named right  in the
 output file,  and with  `-v` for a  final report of  how many  slots were
 used.
 

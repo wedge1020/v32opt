@@ -287,8 +287,9 @@ void print_usage(const char *prog_name)
     fprintf(stdout, "                           the default, unlimited behavior.\n");
     fprintf(stdout, "                           Meant for bisecting a miscompile: re-run with\n");
     fprintf(stdout, "                           increasing N until the output breaks -- the Nth\n");
-    fprintf(stdout, "                           transform applied (in program order, across all\n");
-    fprintf(stdout, "                           passes) is the one to inspect. Combine with -d to\n");
+    fprintf(stdout, "                           transform applied (counted in the order they are\n");
+    fprintf(stdout, "                           made: pass after pass, round after round) is the\n");
+    fprintf(stdout, "                           one to inspect. Combine with -d to\n");
     fprintf(stdout, "                           see exactly which transform that was.\n\n");
     fprintf(stdout, "NOTE: promote-regs, promote-leaf and promote-loops keep stack locals in\n");
     fprintf(stdout, "registers; they are part of -O2 and up (-fno-promote-... to leave one out).\n\n");

@@ -1,4 +1,4 @@
-.TH V32OPT 1 "December 2026" "v32opt 20261204-dev" "User Commands"
+.TH V32OPT 1 "December 2026" "v32opt 20261205-dev" "User Commands"
 .SH NAME
 v32opt \- optimize Vircon32 assembly code
 .SH SYNOPSIS
@@ -366,7 +366,10 @@ for bisecting a miscompile: re-run with increasing
 .I N
 until the output breaks; the
 .IR N th
-transform applied, in program order across all passes, is the one
+transform applied, counted in the order
+.B v32opt
+makes them (pass after pass, round after round; in program order only
+within one pass), is the one
 to inspect, and
 .B \-d
 will name it in the output. The final
