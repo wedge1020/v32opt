@@ -97,6 +97,7 @@ bool           hints_header_seen (void);               // a valid ';@hints N' he
 void           hints_free      (void);
 bool           abi_caller_save (void);                 // the calling convention in force for this run
 const FnHints *hints_fn        (const char *label);    // NULL: no ';@fn' line for it
+bool           hints_line_in_other_fn (const FnHints *self, int line);  // inside another ';@fn lines=' range?
 bool           hints_fn_slot_escapes (const FnHints *, int bp_offset);
 bool           node_is_volatile(const AsmNode *);
 int            hints_static_heat (const AsmNode *loop_label);    // -1 cold, 0 unknown, +1 hot: from ';@loop' / the function's ';@fn' (profile.c adds the measured one)

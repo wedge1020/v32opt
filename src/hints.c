@@ -95,6 +95,12 @@ const FnHints *hints_fn(const char *label) {
     return bsearch(&key, g_fn, (size_t)g_fn_n, sizeof(FnHints), cmp_fn);
 }
 
+bool hints_line_in_other_fn(const FnHints *self, int line) {
+    for (int i = 0; i < g_fn_n; i++)
+        if (&g_fn[i] != self && g_fn[i].line_lo > 0 && line >= g_fn[i].line_lo && line <= g_fn[i].line_hi) return true;
+    return false;
+}
+
 bool hints_fn_slot_escapes(const FnHints *h, int off) {
     if (!h || !h->escapes_known) return false;
     if (h->escapes_all) return true;

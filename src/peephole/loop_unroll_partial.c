@@ -357,6 +357,7 @@ int peephole_loop_unroll_partial(AsmNode *head)
     }
 
     for (int i = 0; i < nplans; i++) {
+        if (!trigger_allowed()) break;          // --trigger-max: one slot per loop
         apply_plan(&plans[i]);
         optimizations++;
     }

@@ -378,6 +378,7 @@ static int unroll_once(AsmNode *head)
     }
 
     for (int i = 0; i < nplans; i++) {
+        if (!trigger_allowed()) break;          // --trigger-max: one slot per loop
         apply_plan(&plans[i]);
         optimizations++;
     }

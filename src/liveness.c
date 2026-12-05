@@ -540,10 +540,12 @@ static int flow(AsmNode *node, const char *reg, int ridx, int depth, int stamp) 
             }
         }
 
-        // POP Rd / IN Rd, port overwrite Rd without reading it.
+        // POP Rd / IN Rd, port / LEA Rd, [Rs+k] (Rs another register)
+        // overwrite Rd without reading it.
         // (is_register_read() conservatively reports any non-MOV register
-        // destination as a read; these two are pure writes.)
-        if ((n->type == OP_POP || n->type == OP_IN) && n->has_dst &&
+        // destination as a read; these are pure writes.)
+        if ((n->type == OP_POP || n->type == OP_IN ||
+             (n->type == OP_LEA && n->has_src && !str_case_eq(n->src_op.reg, reg))) && n->has_dst &&
             n->dst_op.mode == MODE_REG && str_case_eq(n->dst_op.reg, reg))
             return result;
 

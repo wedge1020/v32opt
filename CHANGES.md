@@ -4,6 +4,10 @@
 
 Found while writing chapters 14 and 15 of the v32opt tutorial series of v32ref.
 
+* **`--trigger-max` reaches every loop pass.** `loop-invert`, `loop-unroll` and `loop-unroll-partial` did not count
+  their changes: with `--trigger-max=0` they still rewrote loops, so a bisection at `-O3` could not get back to the
+  input. Each now takes one slot per rewritten loop. `testing/trigger-max` checks that with the cap at 0 every
+  fixture comes out as at `-O0`.
 * **Data after a function no longer blocks it.** A table under an ordinary label after a function (as hand-written
   assembly lays them out) was counted as part of that function. When the function's code named the label
   (`mov R0, _table`), it looked like a second way into the code, so none of its frame words were promoted and, in some
@@ -28,6 +32,22 @@ Found while writing chapters 14 and 15 of the v32opt tutorial series of v32ref.
   another function that was itself dead, it was never read, and the exported function was removed although another
   object calls it. Every `global` line now keeps what it names. Compilers write these lines at the top of the file,
   so compiled output is not affected. `testing/dce-reach` checks it.
+* **`LEA` is a write.** Register liveness took `LEA R, [S+k]` (another register `S`) for a use of `R`. A loop
+  whose test register was next written by a `LEA` was therefore not partially unrolled, and other passes that
+  need a free register could hold back in the same place. `testing/lea-dead` checks both directions.
+* **`bench.py` and `v32prof.py` work with the current `v32sim` again.** Both wrapped the program in a cartridge
+  and a BIOS without the `V32-CART` and `V32-BIOS` signatures, which `v32sim` now rejects. `bench.py` also counted
+  one frame (250,000 cycles) that the program never ran, and let `v32opt` assume the stock calling convention for
+  `v32cc --standard` output, which carries no `;@hints` header (it now passes `--abi=caller-save`). The sample
+  run in `testing/bench/README.md` is new. `v32prof.py`'s usage line no longer names an `--args`
+  option it never had.
+* **A variable record after `loop-index`.** The pass folds an array's address into the loop counter's register,
+  but the counter's `;@var` record went on naming that register, so a debugger showed an address as the variable's
+  value. The record now ends there (`;@home Rn optimized-out`).
+* **`--check-src` and a removed callee.** An inlined body keeps its callee's source lines; when the callee was then
+  removed, `--check-src` reported them as misplaced (exit status 3). `testing/vars/index.asm` checks both.
+* **`v32srcmark.py` output passes `--check-src`.** The startup code in front of the first statement is now marked
+  `;@src -`.
 * **Tests**: `testing/constant-address`, `testing/peephole-abs`, `testing/loop-hoist`, and a random generator for
   these shapes, `testing/differential/genloop.py`.
 * **Version**: `20261205-dev`.

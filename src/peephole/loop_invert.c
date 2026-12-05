@@ -188,6 +188,8 @@ int peephole_loop_invert(AsmNode *head)
             continue;
         }
 
+        if (!trigger_allowed()) { p = nextp; continue; }                  // --trigger-max: one slot per loop
+
         // The body label: reuse a label already sitting right after the JF,
         // else make one (a .local name if the loop's labels are .local).
         AsmNode *after = jf->next;

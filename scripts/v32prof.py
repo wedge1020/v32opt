@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """v32prof.py - make a line profile of an assembly program for `v32opt --profile`.
 
-    v32prof.py PROGRAM.asm -o PROGRAM.prof [--frames N] [--args "..."]
+    v32prof.py PROGRAM.asm -o PROGRAM.prof [--frames N] [--entry ADDR]
 
 The program is assembled with debug output (v32as -g), run headless in v32sim
 for N frames (default 60) or until it halts, with the instruction profile
@@ -37,6 +37,32 @@ def tool(env, rel, name):
     return shutil.which(name)
 
 
+def _header(sig, ntex, nsnd, prog, vid, aud):
+    """The 128-byte header of a .v32 file: signature, version 1.0, then the section table."""
+    w = [0] * 32
+    w[2], w[3] = 1, 0
+    w[22], w[23] = ntex, nsnd
+    w[24], w[25] = 128, prog
+    w[26], w[27] = 128 + prog, vid
+    w[28], w[29] = 128 + prog + vid, aud
+    return sig + struct.pack('<32I', *w)[8:]
+
+
+def write_cartridge(vbin, out):
+    """Wrap a VBIN (what v32as writes) in a minimal cartridge: no textures, no sounds."""
+    with open(vbin, 'rb') as fh: d = fh.read()
+    with open(out, 'wb') as fh: fh.write(_header(b'V32-CART', 0, 0, len(d), 0, 0) + d)
+
+
+def write_bios_stub(out):
+    """A BIOS the simulator accepts (one word of code, a 1x1 texture, a 1-sample sound); it is
+    never run (the runs start at the cartridge)."""
+    prog = b'V32-VBIN' + struct.pack('<2I', 1, 0)
+    tex  = b'V32-VTEX' + struct.pack('<3I', 1, 1, 0)
+    snd  = b'V32-VSND' + struct.pack('<2I', 1, 0)
+    with open(out, 'wb') as fh: fh.write(_header(b'V32-BIOS', 1, 1, len(prog), len(tex), len(snd)) + prog + tex + snd)
+
+
 def make_profile(asm, out, frames=60, entry='0x20000000'):
     """Profile ASM and write the line profile to OUT; returns (instructions executed, lines covered)."""
     v32as, v32sim = tool('V32AS', 'v32as/bin/v32as', 'v32as'), tool('V32SIM', 'v32sim/bin/v32sim', 'v32sim')
@@ -46,7 +72,7 @@ def make_profile(asm, out, frames=60, entry='0x20000000'):
     try:
         src = os.path.abspath(asm)
         vbin = os.path.join(work, 'p.vbin')
-        r = subprocess.run([v32as, '--standard', '-g', src, '-o', vbin], capture_output=True, text=True)
+        r = subprocess.run([v32as, '-g', src, '-o', vbin], capture_output=True, text=True)
         if r.returncode:
             raise RuntimeError('v32as failed:\n' + (r.stdout + r.stderr)[-400:])
         dbg = vbin + '.debug'
@@ -59,13 +85,10 @@ def make_profile(asm, out, frames=60, entry='0x20000000'):
             f = row.rstrip('\n').split(',')
             if len(f) >= 3 and f[0].startswith('0x') and os.path.basename(f[1]) == base:
                 lines[int(f[0], 16)] = int(f[2])
-        data = open(vbin, 'rb').read()[12:]
-        hdr = [0] * 0x23
-        hdr[0x22] = len(data) // 4
         v32 = os.path.join(work, 'p.v32')
-        open(v32, 'wb').write(struct.pack('<35I', *hdr) + data)
+        write_cartridge(vbin, v32)
         bios = os.path.join(work, 'bios.v32')
-        open(bios, 'wb').write(struct.pack('<36I', *([0] * 0x22 + [1, 0])))
+        write_bios_stub(bios)
         prof = os.path.join(work, 'p.prof')
         r = subprocess.run([v32sim, '-r', '-x', '-n', '-B', bios, '-E', entry, '--frame-us=0',
                             '--max-frames=%d' % frames, '--fixed-clock', '--seed=1', '--fixed-cycles',

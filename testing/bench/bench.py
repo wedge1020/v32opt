@@ -45,6 +45,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OPT_ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 ROOT = os.path.dirname(OPT_ROOT)
 sys.path.insert(0, os.path.join(OPT_ROOT, 'testing', 'differential'))
+sys.path.insert(0, os.path.join(OPT_ROOT, 'scripts'))
+sys.dont_write_bytecode = True
+import v32prof                      # the cartridge and BIOS-stub writers, and make_profile
 
 NDUMP, CYC = 3002, 3000
 
@@ -149,8 +152,28 @@ def result_address(asm_text):
 def bios_stub(work):
     p = os.path.join(work, 'bios.v32')
     if not os.path.exists(p):
-        open(p, 'wb').write(struct.pack('<36I', *([0] * 0x22 + [1, 0])))
+        v32prof.write_bios_stub(p)
     return p
+
+
+_FIRST_FRAME = {}
+
+
+def first_frame(work):
+    """The frame counter as a cartridge started with -E finds it (v32sim has already begun a frame),
+    measured once, so that only the frames the program itself takes are counted."""
+    if work not in _FIRST_FRAME:
+        asm, vbin, v32 = (os.path.join(work, 'frame0.' + e) for e in ('asm', 'vbin', 'v32'))
+        with open(asm, 'w') as fh: fh.write('  in R0, TIM_FrameCounter\n  mov [0], R0\n  hlt\n')
+        r = sh([TOOLS['as'], '--standard', asm, '-o', vbin])
+        if r.returncode: raise Err('v32as: ' + tail(r))
+        v32prof.write_cartridge(vbin, v32)
+        r = sh([TOOLS['sim'], '-r', '-x', '-n', '-B', bios_stub(work), '-E', '0x20000000', '--frame-us=0',
+                '--max-frames=4', '--dump=1@0', v32], stdin=subprocess.DEVNULL)
+        vals = [int(l) for l in r.stdout.split('\n') if re.fullmatch(r'-?\d+', l.strip())]
+        if r.returncode or not vals: raise Err('v32sim: could not read the first frame number')
+        _FIRST_FRAME[work] = vals[0]
+    return _FIRST_FRAME[work]
 
 
 def build_and_run(impl, tool, scen, flags, work, maxf):
@@ -166,6 +189,8 @@ def build_and_run(impl, tool, scen, flags, work, maxf):
             opt = os.path.join(work, tag + '.opt.asm')
             cmd = [TOOLS['opt'], asm, '-o', opt] + flags.split()
             if tool == 'v32lua': cmd += ['-L', 'lua']
+            # --standard output carries no ';@hints' header, and v32opt would assume the stock convention
+            if tool == 'v32cc': cmd += ['--abi=caller-save']
             r = sh(cmd)
             if r.returncode: raise Err('v32opt: ' + tail(r))
             text = open(opt).read()
@@ -174,11 +199,9 @@ def build_and_run(impl, tool, scen, flags, work, maxf):
         vbin = os.path.join(work, tag + '.vbin')
         r = sh([TOOLS['as'], '--standard', final, '-o', vbin])
         if r.returncode: raise Err('v32as: ' + tail(r))
-        data = open(vbin, 'rb').read()[12:]
-        hdr = [0] * 0x23
-        hdr[0x22] = len(data) // 4
+        words = (os.path.getsize(vbin) - 12) // 4
         v32 = os.path.join(work, tag + '.v32')
-        open(v32, 'wb').write(struct.pack('<35I', *hdr) + data)
+        v32prof.write_cartridge(vbin, v32)
         r = sh([TOOLS['sim'], '-r', '-x', '-n', '-B', bios_stub(work), '-E', '0x20000000', '--frame-us=0',
                 '--max-frames=%d' % maxf, '--dump=%d' % NDUMP, v32], stdin=subprocess.DEVNULL)
         if r.returncode == 2: raise Err('TIMEOUT (%d frames)' % maxf)
@@ -189,7 +212,7 @@ def build_and_run(impl, tool, scen, flags, work, maxf):
         if tool == 'v32lua':                        # Lua numbers are 32-bit floats
             f = struct.unpack('<f', struct.pack('<i', value))[0]
             value = int(f) if f == f and abs(f) < 2 ** 31 and f == int(f) else value
-        return dict(words=len(data) // 4, cycles=vals[CYC] + 250000 * vals[CYC + 1], result=value)
+        return dict(words=words, cycles=vals[CYC] + 250000 * (vals[CYC + 1] - first_frame(work)), result=value)
     except Err as e:
         return dict(err=str(e))
     except subprocess.TimeoutExpired:
@@ -335,8 +358,6 @@ def main():
 
     PROF = {}
     if a.profile and not a.no_opt:
-        sys.path.insert(0, os.path.join(OPT_ROOT, 'scripts'))
-        import v32prof
         for f, tool in builds:
             asm = BASE[(f, tool)]
             if isinstance(asm, Err): continue

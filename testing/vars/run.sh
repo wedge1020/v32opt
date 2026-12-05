@@ -35,6 +35,13 @@ grep -q '^;@var sum loc=R[0-9]' $T/d3.asm || bad "dead -O3: sum lost its registe
 $OPT dead.asm -O2 -o $T/d2.asm 2>/dev/null
 ! grep -q 'optimized-out' $T/d2.asm || bad "dead -O2: a variable that is still written was marked optimized-out"
 n=$((n+2))
+# index.asm: loop-index folds an array's address into the counter's register, so from there on the counter's record
+# must be optimized-out; and the function it inlines is removed afterwards, which --check-src must still accept.
+$OPT index.asm -O3 --check-vars --check-src -o $T/ix.asm 2>$T/err || bad "index -O3: $(head -2 $T/err)"
+grep -q 'LOOP-INDEX\|iadd R1, 1' $T/ix.asm || bad "index -O3: weight was not inlined"
+awk '/^__function_tally:/{f=1} /^__function_reset:/{f=0} f&&/^;@var i loc=R/{split($3,a,"=");r=a[2]} f&&r&&$0==";@home " r " optimized-out"{ok=1} END{exit !ok}' $T/ix.asm ||
+    bad "index -O3: the folded counter's record is not ended"
+n=$((n+1))
 # a variable that is only written: the slot is either still used or the move is recorded
 cat > $T/w.asm <<'EOA'
 ;@hints 1 abi=caller-save

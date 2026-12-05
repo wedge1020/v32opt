@@ -133,6 +133,11 @@ def main(argv):
             res.insert(len(res) - 1, ";@src %s:%d" % placed[i])   # above the function label
         res.append(l)
         if i == last_end: res.append(";@src -")
+    # the startup code comes before the first statement: say that it has no source line, so v32opt --check-src
+    # accepts the file
+    for l in res:
+        if l.lstrip().startswith(";@src"): break
+        if is_instr(l): res.insert(0, ";@src -"); break
     dst = out or asm_path
     d = os.path.dirname(dst)
     if d and not os.path.isdir(d):

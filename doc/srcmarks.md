@@ -40,6 +40,8 @@ A compiler with `-g` writes `;@var NAME loc=... type=...` where a variable becom
 * The move itself is recorded with `;@home FROM TO` (`;@home BP-1 R4` at the load, `;@home R4 BP-1`
   at the store back or before the call). `v32as` turns it into the matching `.vbin.vars` ranges.
   A promotion that drops the slot for good is written `;@home R4 optimized-out`.
+* A loop pass that folds something else into a promoted counter's register (`loop-index` adds an array's
+  address to it) ends the record there with `;@home Rn optimized-out`.
 * Inlining does not copy the callee's `;@var` / `;@scope` lines into the caller (they would name
   the callee's frame in the caller's code).
 * Best effort: a later cleanup pass that renames a promoted register is not followed, so a range

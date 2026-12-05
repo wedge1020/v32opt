@@ -236,16 +236,8 @@ int srcmarks_check(AsmNode *head) {
             continue;
         }
         if (f > 0 && fn && fn->line_lo > 0 && (l < fn->line_lo || l > fn->line_hi)) {
-            // maybe an inlined body: inside another function's range?
-            bool elsewhere = false;
-            for (AsmNode *m = head->next; m && !elsewhere; m = m->next) {
-                if (m->type != OP_LABEL || !starts_function(m)) continue;
-                char nm[128];
-                get_label_name(m, nm, sizeof(nm));
-                const FnHints *g = hints_fn(nm);
-                if (g && g != fn && g->line_lo > 0 && l >= g->line_lo && l <= g->line_hi) elsewhere = true;
-            }
-            if (!elsewhere) {
+            // maybe an inlined body: inside another function's range? (the callee itself may be gone)
+            if (!hints_line_in_other_fn(fn, l)) {
                 problems++;
                 if (shown++ < MAX_SHOWN)
                     fprintf(stderr, "v32opt: --check-src: in %s (lines %d..%d) an instruction is attributed to %s:%d: %s\n",
@@ -344,6 +336,20 @@ AsmNode *varloc_gone(const char *reg) {
     char buf[64];
     snprintf(buf, sizeof(buf), ";@home %s optimized-out", reg);
     return create_node(buf, OP_OTHER, NULL, NULL, NULL);
+}
+
+// Does a ';@var' record before `before`, in the same function, put a variable in `reg`?
+bool varloc_reg_holds_var(const AsmNode *before, const char *reg) {
+    if (!g_vars) return false;
+    size_t want = strlen(reg);
+    for (const AsmNode *n = before; n; n = n->prev) {
+        if (n->type == OP_LABEL && starts_function(n)) break;
+        if (!is_var_line(n)) continue;
+        size_t len;
+        const char *w = var_loc_word(n->raw, &len);
+        if (w && len == want && strncasecmp(w, reg, len) == 0) return true;
+    }
+    return false;
 }
 
 // ---------------------------------------------------------------------------

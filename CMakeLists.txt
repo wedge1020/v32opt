@@ -389,6 +389,13 @@ if(BUILD_TESTING)
         add_test(NAME loop-scope
                  COMMAND "${V32OPT_BASH}" "${CMAKE_CURRENT_SOURCE_DIR}/testing/loop-scope/run.sh"
                          "$<TARGET_FILE:v32opt>")
+        add_test(NAME lea-dead
+                 COMMAND "${V32OPT_BASH}" "${CMAKE_CURRENT_SOURCE_DIR}/testing/lea-dead/run.sh"
+                         "$<TARGET_FILE:v32opt>")
+        # --trigger-max=0: no pass changes anything.
+        add_test(NAME trigger-max
+                 COMMAND "${V32OPT_BASH}" "${CMAKE_CURRENT_SOURCE_DIR}/testing/trigger-max/run.sh"
+                         "$<TARGET_FILE:v32opt>")
         # loop-invert: which loops are inverted and which are left alone.
         add_test(NAME loop-invert
                  COMMAND "${V32OPT_BASH}" "${CMAKE_CURRENT_SOURCE_DIR}/testing/loop-invert/run.sh"

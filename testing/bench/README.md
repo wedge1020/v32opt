@@ -117,27 +117,28 @@ environment variables, then in the sibling projects next to `v32opt`
 
 ## A sample run (primes, N=512)
 
-The per-build tables (every scenario against that build's own `-O0`) come first; the
-summaries are:
+`python3 bench.py primes --profile --tune`, with the `20261205-dev` tools. The
+per-build tables (every scenario against that build's own `-O0`) come first;
+after them come these summaries (and the tuned flags of each build):
 
 ```
 == all builds, each at its fastest scenario (against the baseline)
 build               scenario  words   cycles  speed vs base  size vs base
 ------------------  --------  -----  -------  -------------  ------------
-primes / stock           -O3    998  1106526          1.55x       +165.4%
-primes / v32cc           -O3   1014  1106528          1.55x       +169.7%
-primes / v32c++          -O3   1061  1106557          1.55x       +182.2%
-primes / asm             -O3    428  1505424          1.14x        +13.8%
-primes_tuned / asm       -O3    436  1505424          1.14x        +16.0%
-primes / v32lua          -O3  12254  2814256          0.61x      +3159.0%
+primes / v32cc      -O3+prof   1026   987179          1.74x       +172.9%
+primes / stock      -O3+prof   1098   987265          1.74x       +192.0%
+primes / v32c++     -O3+prof   1165   987298          1.74x       +209.8%
+primes / asm             -O3    428  1505425          1.14x        +13.8%
+primes_tuned / asm     tuned    428  1505425          1.14x        +13.8%
+primes / v32lua        tuned  13264  2600873          0.66x      +3427.7%
 
 == all builds unoptimized (-O0)
 build               words   cycles  speed vs base  size vs base
 ------------------  -----  -------  -------------  ------------
-primes_tuned / asm    392  1508572          1.14x         +4.3%
-primes / asm          376  1716669          1.00x         +0.0%
-primes / v32cc        826  2961476          0.58x       +119.7%
-primes / stock        821  2961485          0.58x       +118.4%
-primes / v32c++      1553  2961526          0.58x       +313.0%
-primes / v32lua     12833  4956274          0.35x      +3313.0%
+primes_tuned / asm    392  1508573          1.14x         +4.3%
+primes / asm          376  1716670          1.00x         +0.0%
+primes / v32cc        826  2961477          0.58x       +119.7%
+primes / stock        821  2961486          0.58x       +118.4%
+primes / v32c++       907  2961529          0.58x       +141.2%
+primes / v32lua     14123  4962318          0.35x      +3656.1%
 ```

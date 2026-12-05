@@ -84,6 +84,11 @@ static void apply_plan(IndexPlan *pl)
         snprintf(dbg, sizeof(dbg), "LOOP-INDEX: %s carries %s through the loop below", pl->ri, pl->base_text);
         insert_debug_comment(pl->start->prev, OPT_LOOP_INDEX, dbg);
     }
+    // from here on the register holds counter + base: a variable recorded there can no longer be shown
+    if (varloc_reg_holds_var(pl->start, pl->ri)) {
+        AsmNode *gone = varloc_gone(pl->ri);
+        if (gone) loop_link_before(pl->start, gone);
+    }
     snprintf(raw, sizeof(raw), "    IADD %s, %s", pl->ri, pl->base_text);
     loop_link_before(pl->start, create_node(raw, OP_IADD, "IADD", pl->ri, pl->base_text));
 
