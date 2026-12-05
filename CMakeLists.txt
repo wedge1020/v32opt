@@ -374,6 +374,21 @@ if(BUILD_TESTING)
         add_test(NAME promote
                  COMMAND "${V32OPT_BASH}" "${CMAKE_CURRENT_SOURCE_DIR}/testing/promote/run.sh"
                          "$<TARGET_FILE:v32opt>")
+        add_test(NAME data-trailing
+                 COMMAND "${V32OPT_BASH}" "${CMAKE_CURRENT_SOURCE_DIR}/testing/data-trailing/run.sh"
+                         "$<TARGET_FILE:v32opt>")
+        add_test(NAME constant-address
+                 COMMAND "${V32OPT_BASH}" "${CMAKE_CURRENT_SOURCE_DIR}/testing/constant-address/run.sh"
+                         "$<TARGET_FILE:v32opt>")
+        add_test(NAME peephole-abs
+                 COMMAND "${V32OPT_BASH}" "${CMAKE_CURRENT_SOURCE_DIR}/testing/peephole-abs/run.sh"
+                         "$<TARGET_FILE:v32opt>")
+        add_test(NAME loop-hoist
+                 COMMAND "${V32OPT_BASH}" "${CMAKE_CURRENT_SOURCE_DIR}/testing/loop-hoist/run.sh"
+                         "$<TARGET_FILE:v32opt>")
+        add_test(NAME loop-scope
+                 COMMAND "${V32OPT_BASH}" "${CMAKE_CURRENT_SOURCE_DIR}/testing/loop-scope/run.sh"
+                         "$<TARGET_FILE:v32opt>")
         # loop-invert: which loops are inverted and which are left alone.
         add_test(NAME loop-invert
                  COMMAND "${V32OPT_BASH}" "${CMAKE_CURRENT_SOURCE_DIR}/testing/loop-invert/run.sh"

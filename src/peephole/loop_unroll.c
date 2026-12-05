@@ -270,6 +270,7 @@ static int unroll_once(AsmNode *head)
             }
         }
         if (!have_init) { jmp = after_jmp; continue; }
+        if (!loop_scope_safe(start->node)) { jmp = after_jmp; continue; }
 
         // a profile makes hot loops worth twice the usual growth and cold ones none
         int heat = loop_heat(start->node, jmp);

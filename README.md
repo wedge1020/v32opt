@@ -452,9 +452,9 @@ v32opt <input.asm> [-o output.asm] [options]
 | Flag | Description | Included Passes |
 | --- | --- | --- |
 | `-O0` | **No Optimization** | Disables all optimization passes (default). |
-| `-O1` | **Local Peephole** | Enables all 16 local peephole optimizations (14 window passes, plus the liveness-driven **dead register write** and **copy cleanup**); `-L lua` adds `peephole-lua-checks`, 17 in all (with v32lua 20261120-dev or later output it also drops the dead out-of-memory test after `CALL __malloc` / `__malloc_owned`). |
+| `-O1` | **Local Peephole** | Enables all 17 local peephole optimizations (14 window passes, plus the liveness-driven **dead register write**, **copy cleanup** and **absolute value**); `-L lua` adds `peephole-lua-checks`, 18 in all (with v32lua 20261120-dev or later output it also drops the dead out-of-memory test after `CALL __malloc` / `__malloc_owned`). |
 | `-O2` | **Global Analysis** | Enables all `-O1` passes + **CSE**, **Dead Code Elimination (DCE)**, **Global Constant Folding**, **Frame Pointer Elimination** & **Memory-to-Register Promotion** (`promote-regs`, `promote-leaf`, `promote-loops`), and with `-L lua` **Loop Variable Reads** (`lua-loop-var`). |
-| `-O3` | **Aggressive** | Enables all `-O2` passes + **Function Inlining** + **Loop Inversion** + **Loop Unrolling** (full and partial) + **Loop Index Folding** + **Pointer Strength Reduction** (`loop-strength`) + **Repeated Immediates** (`peephole-repeat-imm`). |
+| `-O3` | **Aggressive** | Enables all `-O2` passes + **Function Inlining** + **Loop Inversion** + **Loop Unrolling** (full and partial) + **Loop Index Folding** + **Pointer Strength Reduction** (`loop-strength`) + **Loop-Invariant Code Motion** (`loop-hoist`) + **Repeated Immediates** (`peephole-repeat-imm`). |
 | `-Os` | **Space Saving** | `-O3` without the loop passes (which duplicate code, or spend a register) and without `peephole-repeat-imm` (which only cleans up after them); a placeholder for a dedicated size-focused tier. |
 | `-o <file>` | **Output File** | Where to write the optimized assembly (default: `<input>Opt.asm`). |
 | `-v`, `--verbose` | **Verbose Mode** | Displays detailed pass statistics and optimization counts per iteration. |
@@ -576,7 +576,9 @@ consumed per frame (and that *could* improve performance).
 
 Eliminates self-moves (`MOV r, r`) and identity arithmetic (`IADD`/`ISUB`
 with  `0`). It  also converts  multiplications by  2 into  self-additions
-(`IADD r, r`) for idiomatic clarity.
+(`IADD r, r`) for idiomatic clarity. `FSUB r, 0.0` goes too: `x - 0.0` is
+`x` for every float, `-0.0` included. `FADD r, 0.0` and `FSUB r, -0.0` stay,
+since both turn `-0.0` into `+0.0`.
 
 ```vircon32
 ; BEFORE                             ; AFTER
@@ -585,6 +587,8 @@ MOV R1, R1                           ; (Self-move removed)
 IADD R2, 0                           ; (Identity addition removed)
 
 IMUL R3, 2                           IADD R3, R3
+
+FSUB R4, 0.0                         ; (x - 0.0 removed)
 ```
 
 Similar to the pair elimination,  look for obvious math transactions that
@@ -608,6 +612,10 @@ you 1 word  of space, as the resulting double  registered `MOV` will only
 need  1 word  to  store  the instruction,  where  any indirect  reference
 requires a second, follow-on word for the immediate value/address.
 
+A store through another base register may hit the same word, so the search
+stops there. A store at a different constant address (a number or a numeric
+`%define`, on both sides) cannot, and the search goes on past it.
+
 ### Redundant Reload Elimination (`peephole-compiler-myopia`)
 
 Removes a reload of  a value that was just stored  from the same register
@@ -623,6 +631,28 @@ MOV R2, [R1+4]                       ; (Reload removed: R2 still holds it)
 A common compiler artifact: the code generator writes a temporary back to
 its stack slot and then immediately  reads it again before anything could
 have changed.
+
+### Absolute Value (`peephole-abs`)
+
+An integer absolute value written as a compare, a branch and a negation
+becomes `IABS`:
+
+```vircon32
+; BEFORE                             ; AFTER
+MOV R0, R4                           MOV R0, R4
+ILT R0, 0                            IABS R4
+JF  R0, done
+ISGN R4
+done:
+```
+
+The compare may be `ILT`/`ILE` with `JF` or `IGE`/`IGT` with `JT`, against 0,
+and the negation `ISGN` or `IMUL r, -1`. The same shape on a frame word (load,
+compare, branch, load, negate, store, as unpromoted compiled code has it) is
+rewritten to load, `IABS`, store. The compare's result must not be read
+afterwards. The float form is left alone: it differs from `FABS` on `-0.0`
+and on NaNs. An `if`/`else` that computes the two cases separately is not
+recognized.
 
 ### Redundant Jump Elimination (`peephole-jumps`)
 
@@ -1325,6 +1355,35 @@ step in every copy. It runs once, after `loop-index`, part of `-O3` (not `-Os`),
 enabled alone with `-floop-strength`; `--trigger-max` counts one slot per
 rewritten loop. The design is in
 [doc/pointer-strength-reduction.md](doc/pointer-strength-reduction.md).
+
+
+### Loop-Invariant Code Motion (`loop-hoist`)
+
+A chain (a `MOV` or `LEA` into a register and the operations that follow on
+that register) whose inputs do not change inside a loop is computed once, in
+front of the loop:
+
+```vircon32
+; BEFORE                             ; AFTER
+                                     MOV  R8, [BP+3]
+                                     IMUL R8, 7
+loop:  ...                           loop:  ...
+       MOV  R2, [BP+3]
+       IMUL R2, 7
+       IADD R1, R2                          IADD R1, R8
+       ...                                  ...
+       JMP  loop                            JMP  loop
+```
+
+Inputs are immediates, registers the loop does not write, and `[BP+n]` words in
+a loop that writes no memory at all. Only operations that cannot fault are
+moved (the front of the loop runs even when the body never does). The result
+goes into the chain's own register when that is safe, else into a free register
+chosen by the rules of `promote-loops` (at most three new ones per loop). Loops
+with a `CALL`, a computed jump, a string instruction or a directive are left
+alone. `-O3` only; `-floop-hoist` enables it on its own; `--trigger-max` counts
+one slot per chain. It runs after partial unrolling, so identical chains in an
+unrolled body share one computation; the remainder loop is not touched.
 
 
 ### Repeated Immediates (`peephole-repeat-imm`)

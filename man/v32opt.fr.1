@@ -132,7 +132,7 @@ Choisit un niveau d'optimisation prédéfini :
 Aucune optimisation (la valeur par défaut).
 .TP
 .B \-O1
-Les seize passes locales à lucarne (dix-sept avec
+Les dix-sept passes locales à lucarne (dix-huit avec
 .BR "\-L lua" ,
 qui ajoute
 .IR peephole\-lua\-checks ;
@@ -157,7 +157,9 @@ et les passes de promotion de la mémoire en registres
 .B \-O3
 .B \-O2
 plus l'intégration des fonctions feuilles triviales , l'inversion de boucles, le déroulage complet et partiel des boucles comptées et le repliement des bases de tableaux dans les compteurs, la réduction de force des pointeurs
-.RI ( loop\-strength )
+.RI ( loop\-strength ),
+l'extraction du code invariant
+.RI ( loop\-hoist )
 et la suppression des chargements répétés d'immédiats
 .RI ( peephole\-repeat\-imm ).
 Le niveau le plus
@@ -168,7 +170,8 @@ de casser un programme.
 Identique à
 .B \-O3
 mais sans les passes de boucle (inversion, déroulage, repliement d'indice,
-.IR loop\-strength )
+.IR loop\-strength ,
+.IR loop\-hoist )
 et sans
 .I peephole\-repeat\-imm
 (un emplacement réservé pour un niveau dédié à la taille).
@@ -246,7 +249,8 @@ peephole\-jmp\-chain, peephole\-zero\-test,
 peephole\-dead\-regs, peephole\-copies, cse, dce,
 constant\-folding, omit\-frame\-pointers, inline, promote\-regs,
 promote\-leaf, promote\-loops, loop\-invert, loop\-unroll, loop\-index,
-loop\-strength, loop\-unroll\-partial, peephole\-repeat\-imm,
+loop\-strength, loop\-unroll\-partial, loop\-hoist,
+peephole\-repeat\-imm, peephole\-abs,
 peephole\-lua\-checks et lua\-loop\-var (\-L lua), promote\-loops\-calls
 .fi
 .RE
@@ -409,6 +413,12 @@ XOR identiques).
 Supprime les copies d'un registre vers lui-même et l'arithmétique
 neutre ; réduit la multiplication par 2 en une addition du registre avec
 lui-même.
+Supprime
+.BR "FSUB r, 0.0" ;
+.B "FADD r, 0.0"
+et
+.B "FSUB r, \-0.0"
+restent (elles changent \-0.0 en +0.0).
 .TP
 .I peephole\-compiler\-myopia
 Supprime le rechargement d'une valeur qui vient d'être écrite depuis le
@@ -419,6 +429,10 @@ Remplace une lecture en mémoire par une copie de registre lorsque la
 valeur vient d'y être écrite depuis ce registre (les opérations mémoire
 de lecture-modification-écriture, les écritures par alias au travers
 d'autres registres de base, et MOVS/SETS interrompent la correspondance).
+Le transfert passe aussi une écriture à une autre adresse constante
+(un nombre ou un
+.B %define
+numérique, des deux côtés).
 .TP
 .I peephole\-jumps
 Supprime les sauts vers l'étiquette qui suit immédiatement, inverse les
@@ -509,6 +523,15 @@ Restent intacts un littéral entier comme
 .B "MOV R1, 5"
 qui alimente une opération flottante, un littéral flottant qui alimente une
 opération entière ou une adresse, un NaN, un infini, un dénormalisé et un symbole.
+.TP
+.I peephole\-abs
+Une valeur absolue entière écrite comme une comparaison avec 0, un saut
+autour d'une négation
+.RB ( ISGN " ou " "IMUL r, \-1" )
+et son étiquette devient
+.BR IABS ,
+sur un registre ou sur un mot du cadre. Le résultat de la comparaison
+doit être mort ensuite. La forme flottante est laissée telle quelle.
 .TP
 .I peephole\-dead\-stores
 Supprime les écritures dans des registres ou en mémoire écrasées avant
@@ -694,6 +717,23 @@ du compilateur disent que l'adresse de l'emplacement n'est pas prise ailleurs.
 Elle consomme un emplacement de
 .B \-\-trigger\-max
 par boucle réécrite.
+.TP
+.I loop\-hoist
+Extraction du code invariant : un
+.BR MOV / LEA
+et les opérations qui suivent sur le même registre, avec des entrées
+qui ne changent pas dans la boucle (immédiats, registres non écrits et
+.B [BP+n]
+dans une boucle qui n'écrit aucune mémoire), est calculé une fois
+devant la boucle, dans son registre ou un registre libre. Seules les
+opérations sans risque d'erreur sont déplacées. La passe s'exécute
+après le déroulage partiel : des chaînes identiques d'un corps déroulé
+partagent un seul calcul. Les boucles avec un
+.BR CALL ,
+un saut calculé, une instruction de bloc ou une directive sont laissées.
+Une unité de
+.B \-\-trigger\-max
+par chaîne.
 .TP
 .I peephole\-repeat\-imm
 Supprime un

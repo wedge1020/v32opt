@@ -697,6 +697,33 @@ int opt_dce (AsmNode *head)
     }
 
     // ----------------------------------------------------------------
+    // 3C. `global` LINES
+    // ----------------------------------------------------------------
+    // A `global` name is for another object to call, so it is a root wherever the line stands. A line
+    // written next to its function (not at the top of the file) fell inside the segment before it, was
+    // never scanned when that one was dead, and the exported function was swept: "global" without a label.
+    for (AsmNode *node = head; node != NULL; node = node->next) {
+        if (!str_case_eq(node->mnemonic, "global")) continue;
+        char *args_copy = strdup(node->raw);
+        if (!args_copy) { fprintf(stderr, "v32opt: out of memory\n"); exit(EXIT_FAILURE); }
+        char *comment = strchr(args_copy, ';');
+        if (comment) *comment = '\0';
+        char *token = strtok(args_copy, " ,\t\n\r");
+        if (token) token = strtok(NULL, " ,\t\n\r");
+        for (; token != NULL; token = strtok(NULL, " ,\t\n\r")) {
+            int f = find_func_by_name(name_idx, func_count, token);
+            if (f < 0 && lbl_idx) f = find_func_by_name(lbl_idx, nlbl, token);
+            if (f >= 0 && !funcs[f].reachable) {
+                funcs[f].reachable = true;
+                if (worklist_size < worklist_cap) {
+                    safe_str_copy(worklist[worklist_size++], funcs[f].name, sizeof(worklist[0]));
+                }
+            }
+        }
+        free(args_copy);
+    }
+
+    // ----------------------------------------------------------------
     // 4. WORKLIST TRAVERSAL
     // ----------------------------------------------------------------
     // Propagate reachability: if a reachable function calls another,

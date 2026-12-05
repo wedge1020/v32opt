@@ -67,6 +67,9 @@ baseline, or could not be built.
 * `genlua.py`  random Lua (`GENLUA_LIVE=1` below): loops, multi-value returns used by their callers
   (v32lua returns extra values in R2/R3) and passed through wrappers,
   tables and strings, nested calls. The results are the globals `r_*`.
+* `genloop.py`  random hand-written-style loops (`genloop.py SEED OUT.asm`, run it like `asm/*.asm`): invariant
+  chains, `[BP+n]` parameters, zero-trip loops, early exits, nested loops, stores at constant addresses and
+  absolute values written as branches (for `loop-hoist`, `peephole-abs` and `peephole-forwarding`).
 * `genasm.py`  random hand-written-style assembly (`genasm.py SEED OUT.asm`, run it like `asm/*.asm`):
   small functions that return results in a random subset of R0..R7, save registers with PUSH/POP (some
   they also read as arguments), read a stack argument (`[sp+1]`), call each other, tail-jump or fall

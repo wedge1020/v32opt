@@ -167,6 +167,7 @@ int peephole_loop_unroll_partial(AsmNode *head)
     for (AsmNode *jmp = head->next; jmp; jmp = jmp->next) {
         CountedLoop L;
         if (jmp->type != OP_JMP || !loop_parse_counted(jmp, &L)) continue;
+        if (!loop_scope_safe(L.start)) continue;
         const char *ri = L.ri, *rc = L.rc;
 
         // the comparison must agree with the step's direction

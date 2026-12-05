@@ -131,7 +131,7 @@ Selecciona un nivel de optimización predefinido:
 Ninguna optimización (el valor por defecto).
 .TP
 .B \-O1
-Las dieciséis pasadas locales de mirilla (diecisiete con
+Las diecisiete pasadas locales de mirilla (dieciocho con
 .BR "\-L lua" ,
 que añade
 .IR peephole\-lua\-checks ;
@@ -156,7 +156,9 @@ y las pasadas de promoción de memoria a registros
 .B \-O3
 .B \-O2
 más la inserción en línea de funciones hoja triviales , la inversión de bucles, el desenrollado completo y parcial de bucles contados y el plegado de bases de arreglos en los contadores, la reducción de fuerza de punteros
-.RI ( loop\-strength )
+.RI ( loop\-strength ),
+la extracción de código invariante
+.RI ( loop\-hoist )
 y la eliminación de cargas repetidas de inmediatos
 .RI ( peephole\-repeat\-imm ).
 El nivel más
@@ -167,7 +169,8 @@ romper un programa.
 Idéntico a
 .B \-O3
 pero sin las pasadas de bucle (inversión, desenrollado, plegado de índices,
-.IR loop\-strength )
+.IR loop\-strength ,
+.IR loop\-hoist )
 y sin
 .I peephole\-repeat\-imm
 (un marcador de posición para un nivel dedicado al tamaño).
@@ -246,7 +249,8 @@ peephole\-jmp\-chain, peephole\-zero\-test,
 peephole\-dead\-regs, peephole\-copies, cse, dce,
 constant\-folding, omit\-frame\-pointers, inline, promote\-regs,
 promote\-leaf, promote\-loops, loop\-invert, loop\-unroll, loop\-index,
-loop\-strength, loop\-unroll\-partial, peephole\-repeat\-imm,
+loop\-strength, loop\-unroll\-partial, loop\-hoist,
+peephole\-repeat\-imm, peephole\-abs,
 peephole\-lua\-checks y lua\-loop\-var (\-L lua), promote\-loops\-calls
 .fi
 .RE
@@ -410,6 +414,12 @@ XOR idénticos).
 .I peephole\-algebra
 Elimina los movimientos de un registro a sí mismo y la aritmética
 identidad; reduce la multiplicación por 2 a una suma consigo mismo.
+Elimina
+.BR "FSUB r, 0.0" ;
+.B "FADD r, 0.0"
+y
+.B "FSUB r, \-0.0"
+se conservan (convierten \-0.0 en +0.0).
 .TP
 .I peephole\-compiler\-myopia
 Elimina la recarga de un valor que se acaba de almacenar desde el mismo
@@ -421,6 +431,10 @@ cuando el valor se acaba de almacenar ahí desde ese registro (las
 operaciones de lectura-modificación-escritura en memoria, los
 almacenamientos solapados a través de otros registros base, y MOVS/SETS
 interrumpen la coincidencia).
+El reenvío también sigue más allá de un almacenamiento en otra
+dirección constante (un número o un
+.B %define
+numérico, en ambos lados).
 .TP
 .I peephole\-jumps
 Elimina los saltos a la etiqueta que sigue inmediatamente, invierte los
@@ -512,6 +526,15 @@ Se dejan intactos un literal entero como
 que alimenta una operación de coma flotante, un literal de coma flotante que
 alimenta una operación entera o una dirección, un NaN, un infinito, un
 desnormal y un símbolo.
+.TP
+.I peephole\-abs
+Un valor absoluto entero escrito como una comparación con 0, un salto
+que rodea una negación
+.RB ( ISGN " o " "IMUL r, \-1" )
+y su etiqueta pasa a ser
+.BR IABS ,
+sobre un registro o sobre una palabra del marco. El resultado de la
+comparación debe quedar muerto. La forma en coma flotante no se toca.
 .TP
 .I peephole\-dead\-stores
 Elimina los almacenamientos en registros o en memoria que se sobrescriben
@@ -696,6 +719,23 @@ del compilador indican que la dirección de la posición no se toma en otro siti
 Usa una posición de
 .B \-\-trigger\-max
 por bucle reescrito.
+.TP
+.I loop\-hoist
+Extracción de código invariante: un
+.BR MOV / LEA
+y las operaciones que le siguen sobre el mismo registro, con entradas
+que no cambian en el bucle (inmediatos, registros no escritos y
+.B [BP+n]
+en un bucle que no escribe memoria), se calcula una vez delante del
+bucle, en su registro o en uno libre. Solo se mueven operaciones que
+no pueden fallar. Se ejecuta después del desenrollado parcial, así
+que cadenas idénticas de un cuerpo desenrollado comparten un cálculo.
+Los bucles con
+.BR CALL ,
+un salto calculado, una instrucción de bloque o una directiva no se
+tocan. Una unidad de
+.B \-\-trigger\-max
+por cadena.
 .TP
 .I peephole\-repeat\-imm
 Elimina un

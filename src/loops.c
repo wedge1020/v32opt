@@ -293,6 +293,30 @@ bool loop_parse_counted(AsmNode *jmp, CountedLoop *L)
     return L->first != NULL;
 }
 
+// A '.local' label belongs to the last plain label before it. A loop pass that puts a plain label of
+// its own inside such a scope (or takes a plain loop label away) cuts '.local' references off from
+// their definitions, and the output no longer assembles. The compilers' loops start at a '.local'
+// label (or use none at all); only hand-written code mixes the two, and is left alone here.
+bool loop_scope_safe(const AsmNode *start)
+{
+    char nm[128];
+    get_label_name((AsmNode *)start, nm, sizeof(nm));
+    if (nm[0] == '.') return true;
+    for (const AsmNode *n = start->prev; n; n = n->prev) {
+        if (n->type != OP_LABEL) continue;
+        get_label_name((AsmNode *)n, nm, sizeof(nm));
+        if (nm[0] == '.') return false;
+        if (strncmp(nm, "__function_", 11) == 0) break;
+    }
+    for (const AsmNode *n = start->next; n; n = n->next) {
+        if (n->type != OP_LABEL) continue;
+        get_label_name((AsmNode *)n, nm, sizeof(nm));
+        if (nm[0] == '.') return false;
+        if (strncmp(nm, "__function_", 11) == 0) break;
+    }
+    return true;
+}
+
 static const char *renamed(const LoopRename *r, int n, const char *name)
 {
     for (int i = 0; i < n; i++) if (strcmp(r[i].from, name) == 0) return r[i].to;

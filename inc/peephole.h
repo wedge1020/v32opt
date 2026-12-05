@@ -34,6 +34,8 @@ int  peephole_repeat_imm      (AsmNode *);   // -fpeephole-repeat-imm, src/peeph
 int  peephole_loop_invert     (AsmNode *);   // -floop-invert (-O3), src/peephole/loop_invert.c
 int  peephole_loop_index      (AsmNode *);   // -floop-index (-O3), src/peephole/loop_index.c
 int  peephole_loop_strength   (AsmNode *);   // -floop-strength (-O3), src/peephole/loop_strength.c
+int  peephole_abs             (AsmNode *);   // -fpeephole-abs (-O1), src/peephole/abs.c
+int  peephole_loop_hoist      (AsmNode *);   // -floop-hoist (-O3), src/peephole/loop_hoist.c
 int  peephole_loop_unroll     (AsmNode *);
 int  peephole_loop_unroll_partial (AsmNode *);   // -floop-unroll-partial (-O3), loop_unroll_partial.c   // -floop-unroll (-O3), src/peephole/loop_unroll.c
 

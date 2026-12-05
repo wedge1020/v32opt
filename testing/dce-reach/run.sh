@@ -15,6 +15,7 @@
 ##   root_names.asm / root_ptr.asm / root_movcall.asm: labelled "_start:"/"_main:" entry (no unlabelled
 ##                                    preamble, no __function_main); callees reached by CALL, by a pointer
 ##                                    table + computed call, by mov R0, label + call R0 must stay, dead ones go
+##   global_after.asm: an exported function whose "global" line is written next to it stays
 ## TEETH: with the original optimizer fall.asm and shared_tail.asm fail to assemble (undefined
 ## label: the function was removed); dce_data.asm passes there too (the data mention was already
 ## honoured), which is the point of the guard.
@@ -56,6 +57,10 @@ has   "${TMP}/dce_data.asm" '^__function_calls:' "dce_data: __function_calls was
 has   "${TMP}/dce_data.asm" '^__function_leaf:'  "dce_data: __function_leaf was removed"
 hasnt "${TMP}/dce_data.asm" '^__function_dead:'  "dce_data: __function_dead is still there"
 hasnt "${TMP}/dce_data.asm" '^__function_dead2:' "dce_data: __function_dead2 is still there"
+# global_after.asm: "global" is a root wherever the line stands
+run "${HERE}/global_after.asm" "${TMP}/g.asm" -fdce
+has   "${TMP}/g.asm" '^__function_exported:' "global_after: the exported function was removed"
+hasnt "${TMP}/g.asm" '^__function_unused:'   "global_after: __function_unused is still there"
 # the dead functions go at -O2 too, and the data-reached one stays
 run "${HERE}/dce_data.asm" "${TMP}/d2.asm" -O2
 has   "${TMP}/d2.asm" '^__function_cb:'   "dce_data -O2: __function_cb was removed"

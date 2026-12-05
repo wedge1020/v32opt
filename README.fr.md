@@ -474,9 +474,9 @@ v32opt <entrée.asm> [-o sortie.asm] [options]
 | Option | Description | Passes Incluses |
 | --- | --- | --- |
 | `-O0` | **Aucune Optimisation** | Désactive toutes les passes d'optimisation (par défaut). |
-| `-O1` | **Lucarne Locale** | Active les 16 optimisations locales (14 à lucarne sur fenêtre, plus l'**écriture morte de registre** et le **nettoyage des copies**, guidés par la vivacité des registres) ; `-L lua` ajoute `peephole-lua-checks`, 17 au total (avec la sortie de v32lua 20261120-dev ou ultérieur, il supprime aussi le test mort de mémoire épuisée après `CALL __malloc` / `__malloc_owned`). |
+| `-O1` | **Lucarne Locale** | Active les 17 optimisations locales (14 à lucarne sur fenêtre, plus l'**écriture morte de registre**, le **nettoyage des copies** et la **valeur absolue**) ; `-L lua` ajoute `peephole-lua-checks`, 18 au total (avec la sortie de v32lua 20261120-dev ou ultérieur, il supprime aussi le test mort de mémoire épuisée après `CALL __malloc` / `__malloc_owned`). |
 | `-O2` | **Analyse Globale** | Active toutes les passes de `-O1` + **CSE**, **Élimination du Code Mort (DCE)**, **Repliement Global des Constantes**, **Élimination du Pointeur de Cadre** et **Promotion de la Mémoire en Registres** (`promote-regs`, `promote-leaf`, `promote-loops`) et, avec `-L lua`, **Lectures de la Variable de Boucle** (`lua-loop-var`). |
-| `-O3` | **Agressif** | Active toutes les passes de `-O2` + **Intégration des Fonctions (inlining)** + **Inversion de Boucles** + **Déroulage de Boucles** (complet et partiel) + **Repliement de l'Indice** + **Réduction de Force des Pointeurs** (`loop-strength`) + **Chargements Répétés d'Immédiats** (`peephole-repeat-imm`). |
+| `-O3` | **Agressif** | Active toutes les passes de `-O2` + **Intégration des Fonctions (inlining)** + **Inversion de Boucles** + **Déroulage de Boucles** (complet et partiel) + **Repliement de l'Indice** + **Réduction de Force des Pointeurs** (`loop-strength`) + **Extraction du Code Invariant** (`loop-hoist`) + **Chargements Répétés d'Immédiats** (`peephole-repeat-imm`). |
 | `-Os` | **Gain de Place** | `-O3` sans les passes de boucle (qui dupliquent du code ou consomment un registre) et sans `peephole-repeat-imm` (qui ne fait que nettoyer après elles) ; emplacement réservé pour un niveau dédié à la taille. |
 | `-o <fichier>` | **Fichier de Sortie** | Où écrire l'assembleur optimisé (par défaut : `<entrée>Opt.asm`). |
 | `-v`, `--verbose` | **Mode Verbeux** | Affiche des statistiques détaillées des passes et le nombre d'optimisations à chaque itération. |
@@ -612,7 +612,13 @@ MOV R1, R1                           ; (Copie vers soi-même supprimée)
 IADD R2, 0                           ; (Addition neutre supprimée)
 
 IMUL R3, 2                           IADD R3, R3
+
+FSUB R4, 0.0                         ; (x - 0.0 supprimée)
 ```
+
+`FSUB r, 0.0` disparaît aussi : `x - 0.0` vaut `x` pour tout flottant, `-0.0`
+compris. `FADD r, 0.0` et `FSUB r, -0.0` restent, car les deux changent `-0.0`
+en `+0.0`.
 
 Comme pour l'élimination des paires, repérez les opérations mathématiques
 évidentes qui ne produisent aucun changement. Elles peuvent être retirées
@@ -637,6 +643,11 @@ registres ne nécessite qu'un mot pour stocker l'instruction, alors que
 toute référence indirecte demande un second mot pour la valeur immédiate
 ou l'adresse.
 
+Une écriture par un autre registre de base peut toucher le même mot : la
+recherche s'arrête là. Une écriture à une autre adresse constante (un nombre ou
+un `%define` numérique, des deux côtés) ne le peut pas, et la recherche
+continue.
+
 ### Élimination des Rechargements Redondants (`peephole-compiler-myopia`)
 
 Supprime le rechargement d'une valeur qui vient d'être écrite depuis le
@@ -652,6 +663,27 @@ MOV R2, [R1+4]                       ; (Rechargement supprimé : R2 la contient 
 Un artefact courant du compilateur : le générateur de code réécrit une
 valeur temporaire dans son emplacement de pile, puis la relit aussitôt,
 avant que quoi que ce soit ait pu la modifier.
+
+### Valeur Absolue (`peephole-abs`)
+
+Une valeur absolue entière écrite comme comparaison, saut et négation devient
+`IABS` :
+
+```vircon32
+; AVANT                              ; APRÈS
+MOV R0, R4                           MOV R0, R4
+ILT R0, 0                            IABS R4
+JF  R0, done
+ISGN R4
+done:
+```
+
+La comparaison peut être `ILT`/`ILE` avec `JF` ou `IGE`/`IGT` avec `JT`, contre
+0, et la négation `ISGN` ou `IMUL r, -1`. La même forme sur un mot du cadre
+(telle que la laisse le code compilé non promu) devient chargement, `IABS`,
+écriture. Le résultat de la comparaison ne doit pas être relu. La forme
+flottante est laissée telle quelle : elle diffère de `FABS` pour `-0.0` et les
+NaN. Un `if`/`else` qui calcule les deux cas séparément n'est pas reconnu.
 
 ### Élimination des Sauts Redondants (`peephole-jumps`)
 
@@ -1350,6 +1382,37 @@ avant, avec le pas du pointeur dans chaque copie. Elle s'exécute une fois, apr�
 l'active seule ; `--trigger-max` compte un emplacement par boucle réécrite. La
 conception est dans
 [doc/pointer-strength-reduction.md](doc/pointer-strength-reduction.md).
+
+
+### Extraction du Code Invariant (`loop-hoist`)
+
+Une chaîne (un `MOV` ou `LEA` vers un registre et les opérations qui suivent sur
+ce registre) dont les entrées ne changent pas dans une boucle est calculée une
+seule fois, devant la boucle :
+
+```vircon32
+; AVANT                              ; APRÈS
+                                     MOV  R8, [BP+3]
+                                     IMUL R8, 7
+loop:  ...                           loop:  ...
+       MOV  R2, [BP+3]
+       IMUL R2, 7
+       IADD R1, R2                          IADD R1, R8
+       ...                                  ...
+       JMP  loop                            JMP  loop
+```
+
+Les entrées sont des immédiats, des registres que la boucle n'écrit pas et des
+mots `[BP+n]` dans une boucle qui n'écrit aucune mémoire. Seules les opérations
+qui ne peuvent pas provoquer d'erreur sont déplacées (le devant de la boucle
+s'exécute même si le corps ne s'exécute jamais). Le résultat reste dans le
+registre de la chaîne quand c'est sûr, sinon dans un registre libre choisi selon
+les règles de `promote-loops` (trois nouveaux au plus par boucle). Les boucles
+avec un `CALL`, un saut calculé, une instruction de bloc ou une directive sont
+laissées telles quelles. `-O3` seulement ; `-floop-hoist` l'active seule ;
+`--trigger-max` compte une unité par chaîne. Elle s'exécute après le déroulage partiel : les chaînes
+identiques d'un corps déroulé partagent un seul calcul ; la boucle de reste n'est
+pas touchée.
 
 
 ### Chargements Répétés d'Immédiats (`peephole-repeat-imm`)

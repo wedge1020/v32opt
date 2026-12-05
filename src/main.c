@@ -89,6 +89,8 @@ OptConfig config = {
     .opt_promote_loops_calls      = true,
     .opt_promote_regs             = false,
     .opt_loop_invert              = false,
+    .opt_loop_hoist               = false,
+    .opt_peephole_abs             = false,
     .opt_loop_unroll              = false,
     .opt_loop_index               = false,
     .opt_loop_unroll_partial      = false,
@@ -197,6 +199,8 @@ int main(int argc, char **argv) {
             [OPT_LOOP_UNROLL_PARTIAL]      = config.opt_loop_unroll_partial,
             [OPT_PEEPHOLE_REPEAT_IMM]      = config.opt_peephole_repeat_imm,
             [OPT_LOOP_STRENGTH]            = config.opt_loop_strength,
+            [OPT_PEEPHOLE_ABS]             = config.opt_peephole_abs,
+            [OPT_LOOP_HOIST]               = config.opt_loop_hoist,
             [OPT_LUA_LOOP_VAR]             = config.opt_lua_loop_var
         };
 
@@ -365,6 +369,10 @@ int main(int argc, char **argv) {
             opts[OPT_PEEPHOLE_DEAD_REGS] = peephole_dead_regs(program_ast);
         }
 
+        if (config.opt_peephole_abs) {
+            opts[OPT_PEEPHOLE_ABS] = peephole_abs(program_ast);
+        }
+
         // 6. Control Flow & Dead Code Cleanup
         if (config.opt_peephole_jumps) {
             opts[OPT_PEEPHOLE_JUMPS] = peephole_jumps(program_ast);
@@ -470,6 +478,20 @@ int main(int argc, char **argv) {
     }
 
     // ===================================================================
+    // Loop-invariant code motion (after loop-strength, which gets the first
+    // pick of free registers, and partial unrolling, whose guard it can
+    // shorten; before loop inversion copies the tests)
+    // ===================================================================
+    if (config.opt_loop_hoist) {
+        int hoisted = peephole_loop_hoist(program_ast);
+        total_opts += hoisted;
+        tally[OPT_LOOP_HOIST] += hoisted;
+        if (config.verbose && hoisted > 0) {
+            printf("  - Loop-invariant chains hoisted: %d\n", hoisted);
+        }
+    }
+
+    // ===================================================================
     // Loop inversion (once: after the promote passes, which recognise a
     // loop by its back edge, and before the cleanup that follows)
     // ===================================================================
@@ -538,6 +560,9 @@ int main(int argc, char **argv) {
         }
         if (config.opt_peephole_dead_regs) {
             opts[OPT_PEEPHOLE_DEAD_REGS] = peephole_dead_regs(program_ast);
+        }
+        if (config.opt_peephole_abs) {
+            opts[OPT_PEEPHOLE_ABS] = peephole_abs(program_ast);
         }
         if (config.opt_omit_frame_pointers) {
             opts[OPT_OMIT_FRAME_POINTERS] = omit_frame_pointers(program_ast);

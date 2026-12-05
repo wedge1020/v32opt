@@ -38,6 +38,8 @@ static void set_opt_level(OptConfig *cfg, int level) {
     cfg -> opt_peephole_lua_checks       = false;
     cfg -> opt_lua_loop_var              = false;
     cfg -> opt_peephole_repeat_imm       = false;
+    cfg -> opt_peephole_abs              = false;
+    cfg -> opt_loop_hoist                = false;
 
     if (level                           == 0) return; // -O0: all off
 
@@ -59,6 +61,7 @@ static void set_opt_level(OptConfig *cfg, int level) {
     cfg -> opt_peephole_zero_test        = true;
     cfg -> opt_peephole_dead_regs        = true;
     cfg -> opt_peephole_copies           = true;
+    cfg -> opt_peephole_abs              = true;
 
     if (level                           == 1) return;
 
@@ -84,6 +87,7 @@ static void set_opt_level(OptConfig *cfg, int level) {
     cfg -> opt_loop_unroll               = true;
     cfg -> opt_loop_index                = true;
     cfg -> opt_loop_strength             = true;
+    cfg -> opt_loop_hoist                = true;
     cfg -> opt_loop_unroll_partial       = true;
     cfg -> opt_peephole_repeat_imm       = true;   // cleans up after loop-unroll
 
@@ -92,6 +96,7 @@ static void set_opt_level(OptConfig *cfg, int level) {
     cfg -> opt_loop_unroll               = false;
     cfg -> opt_loop_index                = false;
     cfg -> opt_loop_strength             = false;
+    cfg -> opt_loop_hoist                = false;
     cfg -> opt_loop_unroll_partial       = false;
     cfg -> opt_peephole_repeat_imm       = false;
     //cfg->opt_inline = false;
@@ -122,6 +127,8 @@ static bool handle_f_arg(const char *arg, OptConfig *cfg, int *max_passes) {
         else if (strcmp(name, "peephole-dead-regs") == 0) cfg->opt_peephole_dead_regs = false;
         else if (strcmp(name, "peephole-copies") == 0) cfg->opt_peephole_copies = false;
         else if (strcmp(name, "peephole-repeat-imm") == 0) cfg->opt_peephole_repeat_imm = false;
+        else if (strcmp(name, "peephole-abs") == 0) cfg->opt_peephole_abs = false;
+        else if (strcmp(name, "loop-hoist") == 0) cfg->opt_loop_hoist = false;
         else if (strcmp(name, "cse") == 0) cfg->opt_cse = false;
         else if (strcmp(name, "dce") == 0) cfg->opt_dce = false;
         else if (strcmp(name, "constant-folding") == 0) cfg->opt_constant_folding = false;
@@ -182,6 +189,8 @@ static bool handle_f_arg(const char *arg, OptConfig *cfg, int *max_passes) {
     else if (strcmp(arg, "peephole-dead-regs") == 0) cfg->opt_peephole_dead_regs = true;
     else if (strcmp(arg, "peephole-copies") == 0) cfg->opt_peephole_copies = true;
     else if (strcmp(arg, "peephole-repeat-imm") == 0) cfg->opt_peephole_repeat_imm = true;
+    else if (strcmp(arg, "peephole-abs") == 0) cfg->opt_peephole_abs = true;
+    else if (strcmp(arg, "loop-hoist") == 0) cfg->opt_loop_hoist = true;
     else if (strcmp(arg, "cse") == 0) cfg->opt_cse = true;
     else if (strcmp(arg, "dce") == 0) cfg->opt_dce = true;
     else if (strcmp(arg, "constant-folding") == 0) cfg->opt_constant_folding = true;
@@ -244,7 +253,7 @@ void print_usage(const char *prog_name)
     fprintf(stdout, "  -O2                      -O1 + cse, dce, constant-folding,\n");
     fprintf(stdout, "                           omit-frame-pointers, promote-regs,\n");
     fprintf(stdout, "                           promote-leaf, promote-loops, lua-loop-var (-L lua)\n");
-    fprintf(stdout, "  -O3                      -O2 + inline, loop-invert, loop-unroll, loop-index,\n                           loop-strength, loop-unroll-partial, peephole-repeat-imm (aggressive; could break)\n");
+    fprintf(stdout, "  -O3                      -O2 + inline, loop-invert, loop-unroll, loop-index,\n                           loop-strength, loop-hoist, loop-unroll-partial,\n                           peephole-repeat-imm (aggressive; could break)\n");
     fprintf(stdout, "  -Os                      -O3 without the loop passes and peephole-repeat-imm\n\n");
     fprintf(stdout, "Individual Optimization Toggles:\n");
     fprintf(stdout, "  -f<name>                 Enable specific pass (e.g., -fpeephole-algebra)\n");
@@ -256,8 +265,8 @@ void print_usage(const char *prog_name)
     fprintf(stdout, "  peephole-loads, peephole-immediate-prop, peephole-jmp-chain,\n");
     fprintf(stdout, "  inline, cse, dce, constant-folding, promote-regs, promote-leaf,\n");
     fprintf(stdout, "  promote-loops, omit-frame-pointers, peephole-compiler-myopia,\n");
-    fprintf(stdout, "  peephole-zero-test, peephole-dead-regs, peephole-copies,\n  peephole-repeat-imm,\n");
-    fprintf(stdout, "  loop-invert, loop-unroll, loop-index, loop-strength,\n  loop-unroll-partial, lua-loop-var (-L lua)\n");
+    fprintf(stdout, "  peephole-zero-test, peephole-dead-regs, peephole-copies,\n  peephole-repeat-imm, peephole-abs,\n");
+    fprintf(stdout, "  loop-invert, loop-unroll, loop-index, loop-strength,\n  loop-hoist, loop-unroll-partial, lua-loop-var (-L lua)\n");
     fprintf(stdout, "  promote-loops-calls      (part of promote-loops, on with it) loops whose CALLs keep\n                           a register (';@fn F clobbers='); -fno-promote-loops-calls: CALL-free loops only\n");
     fprintf(stdout, "  clobbers-hints           (on) read ';@fn F clobbers=' lists; -fno-clobbers-hints ignores them\n");
     fprintf(stdout, "  clobbers-strict          (off; on under -L lua) a function's own list also limits the registers its\n                           promotions may use. Off: any register; when that breaks a list a caller relied on,\n                           v32opt reruns itself without the lists that broke (--clobbers-ignore=F,G), after four\n                           rounds (or a strict run that broke one) with -fno-clobbers-hints\n\n");

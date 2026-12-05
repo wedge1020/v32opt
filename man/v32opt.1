@@ -122,7 +122,7 @@ Select a preset optimization level:
 No optimization at all (the default).
 .TP
 .B \-O1
-All sixteen local peephole passes (seventeen with
+All seventeen local peephole passes (eighteen with
 .BR "\-L lua" ,
 which adds
 .IR peephole\-lua\-checks ;
@@ -146,7 +146,9 @@ and the memory-to-register promotion passes
 .B \-O3
 .B \-O2
 plus trivial leaf-function inlining, loop inversion, full and partial unrolling of counted loops, folding of array bases into loop counters, pointer strength reduction
-.RI ( loop\-strength )
+.RI ( loop\-strength ),
+loop\-invariant code motion
+.RI ( loop\-hoist )
 and removal of repeated immediate loads
 .RI ( peephole\-repeat\-imm ).
 The most aggressive tier:
@@ -157,7 +159,8 @@ program.
 Identical to
 .B \-O3
 but without the loop passes (inversion, unrolling, index folding,
-.IR loop\-strength )
+.IR loop\-strength ,
+.IR loop\-hoist )
 and without
 .I peephole\-repeat\-imm
 (a placeholder for a dedicated size-focused tier).
@@ -256,7 +259,8 @@ peephole\-jmp\-chain, peephole\-zero\-test,
 peephole\-dead\-regs, peephole\-copies, cse, dce,
 constant\-folding, omit\-frame\-pointers, inline, promote\-regs,
 promote\-leaf, promote\-loops, loop\-invert, loop\-unroll, loop\-index,
-loop\-strength, loop\-unroll\-partial, peephole\-repeat\-imm,
+loop\-strength, loop\-unroll\-partial, loop\-hoist,
+peephole\-repeat\-imm, peephole\-abs,
 peephole\-lua\-checks and lua\-loop\-var (\-L lua), promote\-loops\-calls
 .fi
 .RE
@@ -414,6 +418,12 @@ spans with nothing protective in between, identical XOR pairs).
 .I peephole\-algebra
 Removes self-moves and identity arithmetic; strength-reduces
 multiplication by 2 into self-addition.
+.B "FSUB r, 0.0"
+is removed;
+.B "FADD r, 0.0"
+and
+.B "FSUB r, \-0.0"
+are not (they turn \-0.0 into +0.0).
 .TP
 .I peephole\-compiler\-myopia
 Removes a reload of a value that was just stored from the same
@@ -424,6 +434,10 @@ Replaces a load from memory with a register move when the value
 was just stored there from that register (read-modify-write
 memory ops, aliasing stores through other base registers, and
 MOVS/SETS all interrupt the match).
+Forwarding also passes a store at a different constant address
+(a number or a numeric
+.BR %define ,
+on both sides).
 .TP
 .I peephole\-jumps
 Removes jumps to the label that immediately follows, inverts
@@ -513,6 +527,15 @@ An integer literal such as
 .BR "MOV R1, 5"
 feeding a float operation, a float literal feeding an integer operation or an address,
 a NaN, an infinity, a denormal and a symbol are left alone.
+.TP
+.I peephole\-abs
+An integer absolute value written as a compare against 0, a branch
+around a negation
+.RB ( ISGN " or " "IMUL r, \-1" )
+and its label becomes
+.BR IABS ,
+on a register or on a frame word. The compare's result must be dead
+afterwards. The floating-point form is left alone.
 .TP
 .I peephole\-dead\-stores
 Removes stores to registers or memory that are overwritten before
@@ -686,6 +709,22 @@ only if the compiler's
 hints say the slot's address is not taken elsewhere. One
 .B \-\-trigger\-max
 slot is used per rewritten loop.
+.TP
+.I loop\-hoist
+Loop\-invariant code motion: a
+.BR MOV / LEA
+and the operations on the same register after it, with inputs that do
+not change in the loop (immediates, unwritten registers, and
+.B [BP+n]
+in a loop that writes no memory), is computed once in front of the
+loop, in its own register or a free one. Only operations that cannot
+fault are moved. It runs after partial unrolling, so identical chains
+in an unrolled body share one computation. Loops with a
+.BR CALL ,
+a computed jump, a string instruction or a directive are left alone.
+One
+.B \-\-trigger\-max
+slot per chain.
 .TP
 .I peephole\-repeat\-imm
 Removes a

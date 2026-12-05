@@ -13,6 +13,23 @@ Found while writing chapters 14 and 15 of the v32opt tutorial series of v32ref.
 * **`--trigger-max` is described as it counts.** `--help`, the READMEs, the Spanish and French manual pages and USAGE
   said or suggested the changes are numbered in program order across all passes. They are numbered in the order
   v32opt makes them: pass after pass, round after round, in program order only within one pass.
+* **Stores at other constant addresses.** `peephole-forwarding` stopped at any store through a different base. Two
+  constant addresses (numbers or numeric `%define`s) that differ cannot overlap, so it now goes on past them.
+* **`FSUB r, 0.0` is removed** by `peephole-algebra`. `FADD r, 0.0` and `FSUB r, -0.0` stay (they change `-0.0`).
+* **New pass `peephole-abs`** (`-O1` and up): an integer absolute value written as compare, branch and negation
+  becomes `IABS`, on a register or on a frame word. An `if`/`else` form is not recognized.
+* **New pass `loop-hoist`** (`-O3`, not `-Os`; runs after partial unrolling): loop-invariant code motion for register chains and, in loops that
+  write no memory, `[BP+n]` words.
+* **Mixed label scopes.** In hand-written code where a loop starts at an ordinary label and ends at a `.local`
+  one, `loop-invert` and the unrolling passes added an ordinary label of their own (or removed the loop's), and
+  the output no longer assembled (`undefined label`). Such loops are now left alone. Compiled output is not
+  affected. `testing/loop-scope` checks it.
+* **`global` next to its function.** `dce` counted a `global` line as a use only where it stood: written after
+  another function that was itself dead, it was never read, and the exported function was removed although another
+  object calls it. Every `global` line now keeps what it names. Compilers write these lines at the top of the file,
+  so compiled output is not affected. `testing/dce-reach` checks it.
+* **Tests**: `testing/constant-address`, `testing/peephole-abs`, `testing/loop-hoist`, and a random generator for
+  these shapes, `testing/differential/genloop.py`.
 * **Version**: `20261205-dev`.
 
 ## 20261204-dev

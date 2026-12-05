@@ -174,6 +174,7 @@ int peephole_loop_invert(AsmNode *head)
         }
 
         if (loop_heat(start->node, p) < 0) { p = nextp; continue; }      // cold per the profile
+        if (!loop_scope_safe(start->node)) { p = nextp; continue; }      // would split a '.local' scope
 
         AsmNode *first = NULL, *jf = NULL;
         int n = find_test(start->node, &first, &jf);

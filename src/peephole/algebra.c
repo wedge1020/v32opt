@@ -1,5 +1,15 @@
 #include "v32opt.h"
 
+// A literal +0.0 (or 0: the same bits). Not -0.0, and not a symbol.
+static bool is_positive_zero(const Operand *op)
+{
+    if (op->mode != MODE_IMMEDIATE || !isdigit((unsigned char)op->raw[0])) return false;
+    char *end = NULL;
+    double v = strtod(op->raw, &end);
+    while (end && (*end == ' ' || *end == '\t')) end++;
+    return end && *end == '\0' && v == 0.0;
+}
+
 // ===================================================================
 // PEEPHOLE: Algebraic Simplification
 //
@@ -9,6 +19,8 @@
 // Patterns handled:
 //   - MOV r, r → remove (no-op, self-move)
 //   - IADD/ISUB r, 0 → remove (identity operation)
+//   - FSUB r, 0.0 → remove (x - 0.0 is x for every float, -0.0 included;
+//     FADD r, 0.0 is kept: it turns -0.0 into +0.0, and so is FSUB r, -0.0)
 //   - IMUL r, 2 → replace with IADD r, r (cost-neutral, more idiomatic)
 //   - IMUL r, 0 → replace with MOV r, 0
 //   - IMUL r, 1 → remove (identity)
@@ -49,6 +61,14 @@ int peephole_algebra(AsmNode *head)
             curr->src_op.immediate == 0)
         {
             // remove_with_debug handles the debug comment
+            AsmNode *nodes[] = {curr};
+            if (remove_with_debug(&curr, nodes, 1, OPT_PEEPHOLE_ALGEBRA)) optimizations++;
+            continue;
+        }
+
+        // --- FSUB with Immediate +0.0 ---
+        if (curr->type == OP_FSUB && curr->dst_op.mode == MODE_REG && is_positive_zero(&curr->src_op))
+        {
             AsmNode *nodes[] = {curr};
             if (remove_with_debug(&curr, nodes, 1, OPT_PEEPHOLE_ALGEBRA)) optimizations++;
             continue;

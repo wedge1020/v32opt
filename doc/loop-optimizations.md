@@ -8,7 +8,7 @@ Status: implemented. -O1: dead-register write elimination and copy cleanup
 partial unrolling with a remainder loop, pointer strength reduction
 (`loop-strength`, design in [pointer-strength-reduction.md](pointer-strength-reduction.md))
 and `peephole-repeat-imm`, which removes the constants every unrolled copy
-sets again. Still a proposal: promoting read-only parameters (`[BP+N]`).
+sets again, and loop-invariant code motion (`loop-hoist`). Still a proposal: promoting read-only parameters (`[BP+N]`).
 
 Measured on the simulator (`v32sim`), where every instruction is one cycle,
 so cycles = instructions executed. Two loops, each hand-optimized one step at

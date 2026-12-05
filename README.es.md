@@ -464,9 +464,9 @@ v32opt <entrada.asm> [-o salida.asm] [opciones]
 | Opción | Descripción | Pasadas Incluidas |
 | --- | --- | --- |
 | `-O0` | **Sin Optimización** | Desactiva todas las pasadas de optimización (por defecto). |
-| `-O1` | **Mirilla Local** | Activa las 16 optimizaciones locales (14 de mirilla sobre ventana, más la **escritura muerta de registro** y la **limpieza de copias**, guiadas por vida de registros); `-L lua` añade `peephole-lua-checks`, 17 en total (con la salida de v32lua 20261120-dev o posterior elimina también la prueba muerta de memoria agotada tras `CALL __malloc` / `__malloc_owned`). |
+| `-O1` | **Mirilla Local** | Activa las 17 optimizaciones locales (14 de mirilla sobre ventana, más la **escritura muerta de registro**, la **limpieza de copias** y el **valor absoluto**); `-L lua` añade `peephole-lua-checks`, 18 en total (con la salida de v32lua 20261120-dev o posterior elimina también la prueba muerta de memoria agotada tras `CALL __malloc` / `__malloc_owned`). |
 | `-O2` | **Análisis Global** | Activa todas las pasadas de `-O1` + **CSE**, **Eliminación de Código Muerto (DCE)**, **Plegado Global de Constantes**, **Eliminación del Puntero de Marco** y **Promoción de Memoria a Registros** (`promote-regs`, `promote-leaf`, `promote-loops`) y, con `-L lua`, **Lecturas de la Variable de Bucle** (`lua-loop-var`). |
-| `-O3` | **Agresivo** | Activa todas las pasadas de `-O2` + **Inserción de Funciones en Línea** + **Inversión de Bucles** + **Desenrollado de Bucles** (completo y parcial) + **Plegado del Índice** + **Reducción de Fuerza de Punteros** (`loop-strength`) + **Cargas Repetidas de Inmediatos** (`peephole-repeat-imm`). |
+| `-O3` | **Agresivo** | Activa todas las pasadas de `-O2` + **Inserción de Funciones en Línea** + **Inversión de Bucles** + **Desenrollado de Bucles** (completo y parcial) + **Plegado del Índice** + **Reducción de Fuerza de Punteros** (`loop-strength`) + **Extracción de Código Invariante** (`loop-hoist`) + **Cargas Repetidas de Inmediatos** (`peephole-repeat-imm`). |
 | `-Os` | **Ahorro de Espacio** | `-O3` sin las pasadas de bucle (que duplican código o gastan un registro) y sin `peephole-repeat-imm` (que solo limpia tras ellas); marcador de posición para un nivel dedicado al tamaño. |
 | `-o <archivo>` | **Archivo de Salida** | Dónde escribir el ensamblador optimizado (por defecto: `<entrada>Opt.asm`). |
 | `-v`, `--verbose` | **Modo Detallado** | Muestra estadísticas detalladas de las pasadas y el número de optimizaciones de cada iteración. |
@@ -592,7 +592,9 @@ Eliminarlas significa menos ciclos consumidos por fotograma (y eso
 Elimina los movimientos de un registro a sí mismo (`MOV r, r`) y la
 aritmética identidad (`IADD`/`ISUB` con `0`). También convierte las
 multiplicaciones por 2 en sumas consigo mismo (`IADD r, r`) por claridad
-idiomática.
+idiomática. `FSUB r, 0.0` también desaparece: `x - 0.0` es `x` para todo
+flotante, `-0.0` incluido. `FADD r, 0.0` y `FSUB r, -0.0` se conservan,
+porque ambas convierten `-0.0` en `+0.0`.
 
 ```vircon32
 ; ANTES                              ; DESPUÉS
@@ -601,6 +603,8 @@ MOV R1, R1                           ; (Movimiento a sí mismo eliminado)
 IADD R2, 0                           ; (Suma identidad eliminada)
 
 IMUL R3, 2                           IADD R3, R3
+
+FSUB R4, 0.0                         ; (x - 0.0 eliminada)
 ```
 
 Al igual que con la eliminación de pares, busca operaciones matemáticas
@@ -626,6 +630,11 @@ registros solo necesita 1 palabra para almacenar la instrucción, mientras
 que cualquier referencia indirecta requiere una segunda palabra adicional
 para el valor inmediato o la dirección.
 
+Un almacenamiento a través de otro registro base puede tocar la misma
+palabra, así que la búsqueda se detiene ahí. Uno en otra dirección constante
+(un número o un `%define` numérico, en ambos lados) no puede, y la búsqueda
+sigue.
+
 ### Eliminación de Recargas Redundantes (`peephole-compiler-myopia`)
 
 Elimina la recarga de un valor que se acaba de almacenar desde el mismo
@@ -641,6 +650,27 @@ MOV R2, [R1+4]                       ; (Recarga eliminada: R2 aún lo contiene)
 Un artefacto habitual del compilador: el generador de código escribe un
 temporal de vuelta en su posición de pila y lo vuelve a leer de inmediato,
 antes de que nada haya podido cambiarlo.
+
+### Valor Absoluto (`peephole-abs`)
+
+Un valor absoluto entero escrito como comparación, salto y negación se
+convierte en `IABS`:
+
+```vircon32
+; ANTES                              ; DESPUÉS
+MOV R0, R4                           MOV R0, R4
+ILT R0, 0                            IABS R4
+JF  R0, done
+ISGN R4
+done:
+```
+
+La comparación puede ser `ILT`/`ILE` con `JF` o `IGE`/`IGT` con `JT`, contra 0,
+y la negación `ISGN` o `IMUL r, -1`. La misma forma sobre una palabra del marco
+(como la deja el código compilado sin promover) pasa a ser carga, `IABS`,
+almacenamiento. El resultado de la comparación no debe leerse después. La forma
+en coma flotante no se toca: difiere de `FABS` con `-0.0` y con los NaN. Un
+`if`/`else` que calcula los dos casos por separado no se reconoce.
 
 ### Eliminación de Saltos Redundantes (`peephole-jumps`)
 
@@ -1328,6 +1358,36 @@ puntero en cada copia. Se ejecuta una vez, tras `loop-index`; forma parte de
 `-O3` (no de `-Os`), y `-floop-strength` la activa por separado;
 `--trigger-max` cuenta una posición por bucle reescrito. El diseño está en
 [doc/pointer-strength-reduction.md](doc/pointer-strength-reduction.md).
+
+
+### Extracción de Código Invariante (`loop-hoist`)
+
+Una cadena (un `MOV` o `LEA` a un registro y las operaciones que le siguen
+sobre ese registro) cuyas entradas no cambian dentro de un bucle se calcula una
+sola vez, delante del bucle:
+
+```vircon32
+; ANTES                              ; DESPUÉS
+                                     MOV  R8, [BP+3]
+                                     IMUL R8, 7
+loop:  ...                           loop:  ...
+       MOV  R2, [BP+3]
+       IMUL R2, 7
+       IADD R1, R2                          IADD R1, R8
+       ...                                  ...
+       JMP  loop                            JMP  loop
+```
+
+Las entradas son inmediatos, registros que el bucle no escribe y palabras
+`[BP+n]` en un bucle que no escribe memoria. Solo se mueven operaciones que no
+pueden fallar (lo que está delante del bucle se ejecuta aunque el cuerpo no se
+ejecute nunca). El resultado queda en el registro de la cadena cuando es
+seguro, y si no en un registro libre elegido con las reglas de `promote-loops`
+(como mucho tres nuevos por bucle). Los bucles con `CALL`, un salto calculado,
+una instrucción de bloque o una directiva no se tocan. Solo en `-O3`;
+`-floop-hoist` la activa por sí sola; `--trigger-max` cuenta una unidad por
+cadena. Se ejecuta después del desenrollado parcial: las cadenas idénticas de un
+cuerpo desenrollado comparten un solo cálculo; el bucle de resto no se toca.
 
 
 ### Cargas Repetidas de Inmediatos (`peephole-repeat-imm`)

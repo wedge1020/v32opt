@@ -80,7 +80,7 @@ Rules of thumb:
 * Start with `-O2`. Always safe to try.
 * Use `-O3` when speed matters (a frame that does not fit in 250,000 cycles).
   It makes some code bigger because it **copies** loop bodies; that is the trade.
-* Use `-Os` when the cartridge is too big. It is `-O3` without the loop passes (`loop-strength` included) and
+* Use `-Os` when the cartridge is too big. It is `-O3` without the loop passes (`loop-strength` and `loop-hoist` included) and
   without `peephole-repeat-imm`.
 * You can mix: `-O3 -fno-inline` is `-O3` without inlining; `-O2 -floop-unroll` adds
   one extra pass. Names are in `v32opt --help` and the README.
@@ -121,7 +121,7 @@ level where the bug appears tells you which family of passes to suspect.
 ```bash
 v32opt game.asm -O3 -fno-inline                   # still broken?
 v32opt game.asm -O3 -fno-loop-unroll -fno-loop-unroll-partial
-v32opt game.asm -O3 -fno-loop-strength -fno-peephole-repeat-imm
+v32opt game.asm -O3 -fno-loop-strength -fno-loop-hoist -fno-peephole-repeat-imm
 v32opt game.asm -O3 -fno-promote-regs -fno-promote-leaf -fno-promote-loops
 ```
 

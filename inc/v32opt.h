@@ -34,7 +34,7 @@
 #define  AUTHOR                       "Matthew Haas"
 #define  URL                          "https://github.com/wedge1020/v32opt"
 
-#define  MAX_OPTIMIZATION_ALGORITHMS  32
+#define  MAX_OPTIMIZATION_ALGORITHMS  34
 
 // ---------------------------------------------------------------------------
 // Optimization pass registry -- indices into opt_type_names[] and the
@@ -74,7 +74,9 @@ typedef enum
     OPT_PEEPHOLE_LUA_CHECKS,
     OPT_PEEPHOLE_REPEAT_IMM,
     OPT_LOOP_STRENGTH,
-    OPT_LUA_LOOP_VAR
+    OPT_LUA_LOOP_VAR,
+    OPT_PEEPHOLE_ABS,
+    OPT_LOOP_HOIST
 } OptType;
 
 // ---------------------------------------------------------------------------
@@ -152,6 +154,8 @@ typedef struct {
     bool     opt_loop_index;
     bool     opt_loop_unroll_partial;
     bool     opt_loop_strength;         // pointer strength reduction (loop_strength.c)
+    bool     opt_loop_hoist;            // loop-invariant code motion (loop_hoist.c)
+    bool     opt_peephole_abs;          // abs written as a branch -> IABS (abs.c)
     bool     opt_lua_loop_var;          // -L lua: loop variable read from the counter slot (lua_checks.c)
     bool     opt_peephole_lua_checks;   // -L lua: drop type checks the code proves (lua_checks.c)
     bool     opt_peephole_repeat_imm;   // MOV Rd, imm when Rd already holds imm (repeat_imm.c)

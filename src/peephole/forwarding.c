@@ -1,5 +1,31 @@
 #include "v32opt.h"
 
+// The constant address "[BASE+off]" names, when BASE is a number or a numeric
+// %define (not a register, a label or anything unresolved).
+static bool constant_address(const Operand *op, long long *addr)
+{
+    const char *b = op->reg;
+    if (op->mode != MODE_INDIRECT || !b[0] || get_reg_index(b) >= 0) return false;
+    int v;
+    if (isdigit((unsigned char)b[0])) {
+        char *end = NULL;
+        unsigned long u = strtoul(b, &end, 0);
+        if (!end || *end) return false;
+        v = (int)u;
+    } else if (!define_int_value(b, &v)) {
+        return false;
+    }
+    *addr = (long long)v + op->offset;
+    return true;
+}
+
+// Two memory operands that certainly name different words, both at constant addresses.
+static bool distinct_constant_addresses(const Operand *a, const Operand *b)
+{
+    long long x, y;
+    return constant_address(a, &x) && constant_address(b, &y) && x != y;
+}
+
 // ===================================================================
 // PEEPHOLE: Forward-Scanning Store & Copy Propagation (Vircon32-Optimized)
 // //
@@ -50,7 +76,8 @@ int peephole_forwarding(AsmNode *head) {
                     //     DIFFERENT constant offset provably targets a
                     //     different address, so it is safe to scan past.
                     //   - A write through a DIFFERENT base register may be
-                    //     the very same address (aliasing) -> stop.
+                    //     the very same address (aliasing) -> stop, unless
+                    //     both addresses are constants that differ.
                     //   - MOVS/SETS write memory at a dynamically computed
                     //     address (and CMPS reads it) -> stop.
                     // -------------------------------------------------------
@@ -60,11 +87,11 @@ int peephole_forwarding(AsmNode *head) {
                             scan->dst_op.offset == mem_off) {
                             break;   // exact overwrite of the tracked slot
                         }
-                        if (!name_eq(scan->dst_op.reg, mem_reg)) {
-                            break;   // different base register: may alias
+                        if (!name_eq(scan->dst_op.reg, mem_reg) &&
+                            !distinct_constant_addresses(&scan->dst_op, &curr->dst_op)) {
+                            break;   // different base: may alias
                         }
-                        // else: same base, different offset -> provably a
-                        // different address; keep scanning.
+                        // else: provably a different address; keep scanning.
                     }
 
                     // A called function can write arbitrary memory through

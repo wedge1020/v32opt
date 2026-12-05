@@ -53,6 +53,9 @@ typedef struct {
 } CountedLoop;
 
 bool        loop_parse_counted  (AsmNode *jmp, CountedLoop *L);   // needs loop_labels_build()
+// May labels be added to or removed from the loop at 'start' without moving a '.local' label into
+// another scope? Not when the start label is a plain one and the code around it uses '.local' labels.
+bool        loop_scope_safe     (const AsmNode *start);
 
 typedef struct { char from[128]; char to[160]; } LoopRename;
 // A copy of 'src' with jump targets (and a label's own name) renamed per the table.
