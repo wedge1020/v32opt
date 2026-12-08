@@ -1,5 +1,12 @@
 # v32opt changes
 
+## 20261208-dev
+
+* **`make check` fails when a test fails.** The loop in `testing/Makefile` went on after a failing directory and the
+  recipes there printed `FAIL` and succeeded, so the run ended with status 0. Both now stop with an error. `primes`
+  needs `v32lua` to compile its source; without it in the `PATH` it is reported as skipped (it used to print `FAIL`).
+  The optimizer itself is unchanged.
+
 ## 20261205-dev
 
 Found while writing chapters 14 and 15 of the v32opt tutorial series of v32ref.
