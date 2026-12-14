@@ -468,9 +468,12 @@ static bool slot_read_anywhere(const Fn *f, int off) {
 static bool set_imm_load(AsmNode *n, long v) {
     if (!trigger_allowed()) return false;
     insert_debug_comment(n->prev, OPT_PEEPHOLE_LUA_CHECKS, n->raw);
-    node_set_rawf(n, "    MOV %s, %ld.0", n->dst_op.raw, v);
+    // the counter, limit and step of a v32lua --int loop are integers: a float
+    // immediate (1.0 = 0x3F800000) would end the loop after one pass
+    const char *fmt = hints_header_int() ? "%ld" : "%ld.0";
     char imm[48];
-    snprintf(imm, sizeof(imm), "%ld.0", v);
+    snprintf(imm, sizeof(imm), fmt, v);
+    node_set_rawf(n, "    MOV %s, %s", n->dst_op.raw, imm);
     n->src_op = parse_operand(imm);
     return true;
 }

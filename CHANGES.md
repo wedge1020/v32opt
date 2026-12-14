@@ -1,5 +1,18 @@
 # v32opt changes
 
+## 20261214-dev
+
+* **Fix: integer-mode v32lua programs (`--int`) were broken at `-O1` and up.** `peephole-lua-checks` replaced the
+  `limit` / `step` loads of a counted loop (`;@loop kind=for ... stepval=K to=B`) with *float* immediates
+  (`MOV R1, 1.0`), right for float v32lua but, in integer mode, a step of 0x3F800000: every integer `for` loop it
+  touched ran once (text drawing loops printed one character, games froze). v32lua 20261214-dev marks integer
+  output with `num=int` in its header (`;@hints 1 abi=caller-save lang=lua num=int`); v32opt reads it
+  (`hints_header_int()`, `src/hints.c`) and folds integers (`set_imm_load`, `src/peephole/lua_checks.c`). Float
+  output is unchanged. The other Lua pass, `lua-loop-var`, only matches float loop tests (`FGT`/`FLT`), so it
+  already left integer loops alone. Integer-mode type guards (`AND R0, BOXED_TESTMASK`) are not removed yet: the
+  pass knows the float patterns only. Test: `testing/lua-checks/run.sh` case 3 (`intloop.asm`, both headers).
+  Docs: `doc/hints.md`.
+
 ## 20261208-dev
 
 * **`make check` fails when a test fails.** The loop in `testing/Makefile` went on after a failing directory and the

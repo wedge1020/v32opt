@@ -25,4 +25,13 @@ for v in dirty clean; do
   $B $W/$v.nof.asm -O1 -L lua -o $W/n1.asm 2>/dev/null; $B $W/$v.nof.asm -O1 -L lua -fno-peephole-lua-checks -o $W/n0.asm 2>/dev/null
   [ "$(grep -c 'ILT R0, 1' $W/n1.asm)" = "$(grep -c 'ILT R0, 1' $W/n0.asm)" ] && ok "$v: no loop facts -> the key (>= 1) check stays" || bad "$v: key checks removed without facts"
 done
+
+# 3. v32lua --int output (';@hints ... num=int'): folded loop constants are integers, not floats
+#    (1.0 = 0x3F800000 as a step ended an integer loop after one pass). intloop.asm: for i = 1, 10
+$B $HERE/intloop.asm -O1 -L lua -o $W/i.out 2>/dev/null
+grep -qE '^ *MOV R[0-9]+, 10$' $W/i.out && ok "num=int: the limit folds to the integer 10" || bad "num=int: no integer limit"
+grep -qE '^ *MOV R[0-9]+, [0-9]+\.0$' $W/i.out && bad "num=int: a float immediate was folded in" || ok "num=int: no float immediates"
+sed 's/ num=int$//' $HERE/intloop.asm > $W/f.asm
+$B $W/f.asm -O1 -L lua -o $W/f.out 2>/dev/null
+grep -qE '^ *MOV R[0-9]+, 10\.0$' $W/f.out && ok "float header: the limit still folds to 10.0" || bad "float header: folding changed"
 exit $fail

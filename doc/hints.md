@@ -40,7 +40,7 @@ a wrong one is a compiler bug. `noinline` and the *requests* below (`inline`,
 limit, how much a loop may grow), never as a reason to skip a check of whether a
 transformation is correct, so they cannot make a program wrong.
 
-### `;@hints <version> [abi=caller-save|callee-save] [lang=lua]`
+### `;@hints <version> [abi=caller-save|callee-save] [lang=lua] [num=int]`
 
 | Part | Meaning |
 | --- | --- |
@@ -48,6 +48,7 @@ transformation is correct, so they cannot make a program wrong.
 | `abi=caller-save` | **The code follows v32cc's convention:** no register survives a `CALL`; a caller saves what it still needs; a callee may overwrite `R0`..`R10` without saving; the result is in `R0`. `v32opt` then promotes stack slots into free registers **without** adding a `PUSH`/`POP` to the function (the stock compiler's callee-save rule needs them, v32cc's does not). |
 | `abi=callee-save` | the stock compiler's convention (also what `v32opt` assumes when there is no hint) |
 | `lang=lua` | the file is v32lua output: `v32opt` runs as with `-L lua` unless `-L` is given on the command line (`-L c` wins) |
+| `num=int` | (20261214-dev) the numbers of this v32lua program are 32-bit integers (`v32lua --int`): `peephole-lua-checks` folds a counted loop's limit and step as integer immediates (`MOV R2, 10`) instead of float ones (`MOV R2, 10.0`). Without it an integer `for` loop got the step 1.0 = 0x3F800000 and ended after one pass. v32lua 20261214-dev writes it; an older v32lua's `--int` output has no such line, so optimize it with `-fno-peephole-lua-checks` |
 
 `--abi=auto|stock|caller-save` on the command line overrides the header (`-L lua`
 is always caller-save). *The compiler promises that every function in the
