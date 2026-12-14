@@ -158,7 +158,8 @@ bool define_numeric_value(const char *sym, long *ival, float *fval, bool *is_flo
 //     NAN_VALUE" ...) by NAME via is_boxed_type_operand(); turning a
 //     tag into a bare number would hide it from those guards. Excluded
 //     by name (BOXED_*, NAN_VALUE, CLOSURE_ADDR_MASK) and by value (any
-//     constant carrying the NaN bit pattern 0x7F800000).
+//     constant carrying the NaN bit pattern 0x7F800000; with v32lua
+//     --int output also any value 0x7F000000..0x7FFFFFFF, its tags).
 //
 // The operand keeps its symbol text; only Operand.immediate is filled
 // in. is_numeric_immediate() re-validates the symbol against this
@@ -180,6 +181,8 @@ bool define_int_value(const char *sym, int *out) {
             str_case_eq(e->name, "CLOSURE_ADDR_MASK"))
             return false;
         if ((u & 0x7F800000UL) == 0x7F800000UL) return false;
+        // v32lua --int: every word 0x7F000000..0x7FFFFFFF is a tag (math.maxinteger is 0x7EFFFFFF)
+        if ((u & 0xFFFFFFFFUL) >= 0x7F000000UL && (u & 0xFFFFFFFFUL) <= 0x7FFFFFFFUL && lua_int_numbers()) return false;
     }
     if (out) *out = (int)u;
     return true;

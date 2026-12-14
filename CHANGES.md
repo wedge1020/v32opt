@@ -2,6 +2,41 @@
 
 ## 20261214-dev
 
+* **Integer-mode number checks are removed** (`peephole-lua-checks`, `-L lua`, `-O1` and up). In `v32lua --int`
+  output a value is a number when, as a signed word, it is at most `0x7EFFFFFF` (`math.maxinteger`); the tags take
+  `0x7F000000`-`0x7FFFFFFF`. The pass now knows that test (`AND R0, BOXED_TESTMASK` / `IEQ R0, NAN_VALUE`) and keeps
+  a value range for every register, tracked frame word and global word, with the facts it already had. A check
+  goes when the range proves a number: an integer immediate below the tags, a value checked before (on the path
+  past the check and after the join with its `;@cold` block), a copy, a `for` counter with `from=`/`to=`/`stepval=`,
+  integer arithmetic whose result cannot reach the tags (`AND R1, 0xFF`, `IADD` of two small values, compares,
+  `IMOD` by a constant, ...), and the branch of an integer compare (`ILT R1, 100` / `JT`). Integer arithmetic wraps
+  like the CPU (unsigned 32 bits, `IDIV`/`IMOD` by -1, never folding a division by 0): a range that may wrap is
+  unknown. Breakout (`--int`, `-O3`): 313 -> 303 number checks; 200 random programs (`testing/differential`, the
+  137 that finish in integer mode): 12.1% -> 14.3% fewer cycles than unoptimized at `-O3` (float: 20.3% -> 20.8%,
+  from the global words below). Float output is handled as before.
+* **New `-fint-assume-no-tag-wrap`** (off at every `-O` level; `-L lua`, `--int` output): assume integer arithmetic
+  on numbers never leaves `math.mininteger`..`math.maxinteger`, as a Lua program that does not count on wrap-around
+  never does; their results then stay numbers. With it Breakout has 289 number checks (and 6 fewer
+  `__arith_coerce` calls) and the random programs run 15.6% fewer cycles. A program that overflows on purpose
+  (hashes, random generators) may then skip the number check of a value that wrapped into the tags.
+* **A value already coerced is not checked again.** `__arith_coerce` returns a number or the value unchanged, so a
+  check whose `;@cold` block only coerces the same value again (`MOV R0, Rx / CALL __arith_coerce / MOV Rx, R0`) is
+  removed, in both modes.
+* **Global words keep their facts** (`[var_x]`, both modes) across calls that cannot change one: the program's
+  call targets are walked once, and a routine that stores to a named word, calls or jumps through a register, or
+  calls one that does, ends them (a table call can run a metamethod). A global whose address is taken (`MOV R1,
+  var_x`, a data word, its address as a number elsewhere, as in the `_ENV` name table) is never tracked. Breakout
+  (float, `-O3`): 262 -> 240 number checks.
+* **`lua-loop-var` takes integer loops** (`IGT`/`ILT`/`IGE`/`ILE` exit tests) in `num=int` output.
+* **Fix: a float `for` loop in integer-mode output (`for x = 0.0, 1.0, 0.25`) ran once.** Its limit was folded as
+  the integer `1`. The pass now tells the counter's kind from the store of its step (`IADD`/`ISUB`: integer) and
+  folds and ranges only integer loops. `testing/lua-checks` (`intfloop.asm`) and v32lua's `intmode/03_int_floats`
+  through v32opt check it.
+* **Older `--int` output without `num=int`** is detected by its defines (`BOXED_TESTMASK 0xFF000000`,
+  `NAN_VALUE 0x7F000000`) and treated as integer mode, with one warning on stderr. In integer mode the define
+  rule (`-L lua`) also leaves `0x7F000000`-`0x7FFFFFFF` alone (the tags), so a tag is never taken for a constant.
+* Tests: `testing/lua-checks` has 8 new cases (22 in all, sources in `testing/lua-checks/src`) and is part of
+  `make tests`. `testing/differential/run_lua.py` reads `V32LUA_FLAGS` (`V32LUA_FLAGS=--int`).
 * **Fix: integer-mode v32lua programs (`--int`) were broken at `-O1` and up.** `peephole-lua-checks` replaced the
   `limit` / `step` loads of a counted loop (`;@loop kind=for ... stepval=K to=B`) with *float* immediates
   (`MOV R1, 1.0`), right for float v32lua but, in integer mode, a step of 0x3F800000: every integer `for` loop it
@@ -9,8 +44,7 @@
   output with `num=int` in its header (`;@hints 1 abi=caller-save lang=lua num=int`); v32opt reads it
   (`hints_header_int()`, `src/hints.c`) and folds integers (`set_imm_load`, `src/peephole/lua_checks.c`). Float
   output is unchanged. The other Lua pass, `lua-loop-var`, only matches float loop tests (`FGT`/`FLT`), so it
-  already left integer loops alone. Integer-mode type guards (`AND R0, BOXED_TESTMASK`) are not removed yet: the
-  pass knows the float patterns only. Test: `testing/lua-checks/run.sh` case 3 (`intloop.asm`, both headers).
+  already left integer loops alone. Integer-mode type guards (`AND R0, BOXED_TESTMASK`): see the entries above. Test: `testing/lua-checks/run.sh` case 3 (`intloop.asm`, both headers).
   Docs: `doc/hints.md`.
 
 ## 20261208-dev

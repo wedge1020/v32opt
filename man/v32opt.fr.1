@@ -326,6 +326,20 @@ Utiliser (par défaut) ou ignorer les listes
 de l'entrée (les registres qu'un appel peut modifier), qui permettent aux
 passes de promotion de garder des valeurs en registre à travers les appels.
 .TP
+.BR \-fint\-assume\-no\-tag\-wrap ", " \-fno\-int\-assume\-no\-tag\-wrap
+.RB ( "\-L lua" ,
+sortie de
+.BR "v32lua \-\-int" ;
+désactivée à tous les niveaux
+.BR \-O .)
+Suppose que l'arithmétique entière sur des nombres ne sort jamais de
+math.mininteger..math.maxinteger, donc que ses résultats restent des nombres :
+.I peephole\-lua\-checks
+peut alors retirer plus de vérifications de nombre. Sans elle, un résultat qui
+pourrait déborder jusque dans la plage des étiquettes (0x7F000000\-0x7FFFFFFF)
+est vérifié à nouveau. Laissez-la désactivée pour un programme qui déborde
+exprès (hachages, générateurs aléatoires).
+.TP
 .BR \-fclobbers\-strict ", " \-fno\-clobbers\-strict
 Strict : les promotions d'une fonction n'utilisent que des registres que sa
 liste nomme, si bien que les listes restent vraies (toujours actif avec

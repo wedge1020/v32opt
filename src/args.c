@@ -111,6 +111,7 @@ static bool handle_f_arg(const char *arg, OptConfig *cfg, int *max_passes) {
         if (strcmp(name, "peephole-pairs") == 0) cfg->opt_peephole_pairs = false;
         else if (strcmp(name, "peephole-lua-checks") == 0) cfg->opt_peephole_lua_checks = false;
         else if (strcmp(name, "lua-loop-var") == 0) cfg->opt_lua_loop_var = false;
+        else if (strcmp(name, "int-assume-no-tag-wrap") == 0) cfg->opt_int_assume_no_tag_wrap = false;
         else if (strcmp(name, "peephole-algebra") == 0) cfg->opt_peephole_algebra = false;
         else if (strcmp(name, "peephole-compiler-myopia") == 0) cfg->opt_peephole_compiler_myopia = false;
         else if (strcmp(name, "peephole-forwarding") == 0) cfg->opt_peephole_forwarding = false;
@@ -173,6 +174,7 @@ static bool handle_f_arg(const char *arg, OptConfig *cfg, int *max_passes) {
     if (strcmp(arg, "peephole-pairs") == 0) cfg->opt_peephole_pairs = true;
     else if (strcmp(arg, "peephole-lua-checks") == 0) cfg->opt_peephole_lua_checks = true;
     else if (strcmp(arg, "lua-loop-var") == 0) cfg->opt_lua_loop_var = true;
+    else if (strcmp(arg, "int-assume-no-tag-wrap") == 0) cfg->opt_int_assume_no_tag_wrap = true;
     else if (strcmp(arg, "peephole-algebra") == 0) cfg->opt_peephole_algebra = true;
     else if (strcmp(arg, "peephole-compiler-myopia") == 0) cfg->opt_peephole_compiler_myopia = true;
     else if (strcmp(arg, "peephole-forwarding") == 0) cfg->opt_peephole_forwarding = true;
@@ -268,6 +270,7 @@ void print_usage(const char *prog_name)
     fprintf(stdout, "  peephole-zero-test, peephole-dead-regs, peephole-copies,\n  peephole-repeat-imm, peephole-abs,\n");
     fprintf(stdout, "  loop-invert, loop-unroll, loop-index, loop-strength,\n  loop-hoist, loop-unroll-partial, lua-loop-var (-L lua)\n");
     fprintf(stdout, "  promote-loops-calls      (part of promote-loops, on with it) loops whose CALLs keep\n                           a register (';@fn F clobbers='); -fno-promote-loops-calls: CALL-free loops only\n");
+    fprintf(stdout, "  int-assume-no-tag-wrap   (off at every -O level; -L lua, v32lua --int output) assume integer arithmetic\n                           on numbers never leaves math.mininteger..math.maxinteger, so its results stay\n                           numbers: peephole-lua-checks may then drop more number checks\n");
     fprintf(stdout, "  clobbers-hints           (on) read ';@fn F clobbers=' lists; -fno-clobbers-hints ignores them\n");
     fprintf(stdout, "  clobbers-strict          (off; on under -L lua) a function's own list also limits the registers its\n                           promotions may use. Off: any register; when that breaks a list a caller relied on,\n                           v32opt reruns itself without the lists that broke (--clobbers-ignore=F,G), after four\n                           rounds (or a strict run that broke one) with -fno-clobbers-hints\n\n");
     fprintf(stdout, "Loop tuning (-f<name>=N):\n");

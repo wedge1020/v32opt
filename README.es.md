@@ -1435,6 +1435,45 @@ ninguna dirección, que nada es volátil y que la palabra se escribe antes de le
 en cada salida. Un bucle que no lo cumple conserva su copia, igual que la salida de
 un v32lua que no escribe `var=`. Las reglas están en [doc/hints.md](doc/hints.md).
 
+### Comprobaciones de número en modo entero (`v32lua --int`)
+
+`-L lua`, `-O1` y superior, dentro de `peephole-lua-checks`. En la salida de
+`v32lua --int` (`;@hints ... num=int`) un valor es un número cuando, leído como
+palabra con signo, vale como mucho `0x7EFFFFFF` (`math.maxinteger`); las
+etiquetas ocupan `0x7F000000`-`0x7FFFFFFF`. Cada operando aritmético se comprueba
+con
+
+```vircon32
+    MOV R0, R1 / AND R0, BOXED_TESTMASK / IEQ R0, NAN_VALUE / JF R0, ok
+    ;@cold { MOV R0, R1 / CALL __arith_coerce / MOV R1, R0 ;@cold }
+ok: ...
+```
+
+La pasada lleva un rango de valores para cada registro, palabra de marco y
+palabra global seguidas, y borra la comprobación (y su bloque frío) cuando el
+rango prueba un número: un inmediato entero, un valor ya comprobado, una copia,
+un contador de `for` con `from=`, `to=` y `stepval=` en su línea de pista, la rama
+de una comparación entera, o aritmética entera cuyo resultado no puede llegar a
+las etiquetas (`AND R1, 0xFF`, la suma de dos valores pequeños, `IMOD` por una
+constante, el 0 o 1 de una comparación). La CPU da la vuelta en la aritmética
+entera (32 bits), así que un resultado que *podría* dar la vuelta hasta las
+etiquetas conserva su comprobación: en `for i = 1, n do g = i + 1 ... end` la de
+`g` se queda; en `for i = 1, 10` se va. Una comprobación cuyo bloque frío solo
+convierte un valor ya convertido se quita en los dos modos.
+
+`-fint-assume-no-tag-wrap` (desactivada en todos los niveles) le dice a la
+pasada que la aritmética entera de este programa sobre números nunca sale de
+`math.mininteger`..`math.maxinteger`; los resultados siguen siendo números y se
+van más comprobaciones (Breakout con `-O3`: 303 comprobaciones, 289 con ella).
+Déjela desactivada en un programa que desborda a propósito (hashes, generadores
+de números aleatorios): allí un valor que diera la vuelta hasta las etiquetas se
+saltaría su comprobación.
+
+La salida de un v32lua anterior a 20261214-dev no lleva `num=int`; sus defines
+(`BOXED_TESTMASK 0xFF000000`, `NAN_VALUE 0x7F000000`) la delatan, y `v32opt` la
+trata como salida entera con un aviso. Con `num=int`, `lua-loop-var` también
+acepta pruebas de salida enteras (`IGT`, `ILT`, `IGE`, `ILE`).
+
 ### Ajuste de las pasadas de bucles
 
 Los límites de las pasadas de bucles son opciones de línea de órdenes

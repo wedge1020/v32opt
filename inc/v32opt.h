@@ -158,6 +158,8 @@ typedef struct {
     bool     opt_peephole_abs;          // abs written as a branch -> IABS (abs.c)
     bool     opt_lua_loop_var;          // -L lua: loop variable read from the counter slot (lua_checks.c)
     bool     opt_peephole_lua_checks;   // -L lua: drop type checks the code proves (lua_checks.c)
+    bool     opt_int_assume_no_tag_wrap;// -L lua, v32lua --int: integer arithmetic on numbers never leaves
+                                        // [math.mininteger, math.maxinteger] (lua_checks.c; -fint-assume-no-tag-wrap)
     bool     opt_peephole_repeat_imm;   // MOV Rd, imm when Rd already holds imm (repeat_imm.c)
     bool     opt_resolve_defines;   // let passes see numeric %define values
     LangMode lang_mode;

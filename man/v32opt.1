@@ -335,6 +335,18 @@ Use (default) or ignore the
 lists of the input (the registers a call may change), which let the
 promote passes keep values in registers across calls.
 .TP
+.BR \-fint\-assume\-no\-tag\-wrap ", " \-fno\-int\-assume\-no\-tag\-wrap
+.RB ( "\-L lua" ,
+.B v32lua \-\-int
+output; off at every
+.B \-O
+level.) Assume integer arithmetic on numbers never leaves
+math.mininteger..math.maxinteger, so its results stay numbers:
+.I peephole\-lua\-checks
+may then remove more number checks. Without it a result that could wrap
+into the tag range (0x7F000000\-0x7FFFFFFF) is checked again. Leave it off
+for a program that overflows on purpose (hashes, random generators).
+.TP
 .BR \-fclobbers\-strict ", " \-fno\-clobbers\-strict
 Strict: a function's own promotions use only registers its list names,
 so the lists stay true (always on with

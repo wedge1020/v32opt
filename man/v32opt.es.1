@@ -328,6 +328,20 @@ Usar (por defecto) o ignorar las listas
 de la entrada (los registros que una llamada puede cambiar), que permiten a
 las pasadas de promoción mantener valores en registros a través de llamadas.
 .TP
+.BR \-fint\-assume\-no\-tag\-wrap ", " \-fno\-int\-assume\-no\-tag\-wrap
+.RB ( "\-L lua" ,
+salida de
+.BR "v32lua \-\-int" ;
+desactivada en todos los niveles
+.BR \-O .)
+Supone que la aritmética entera sobre números nunca sale de
+math.mininteger..math.maxinteger, así que sus resultados siguen siendo números:
+.I peephole\-lua\-checks
+puede entonces quitar más comprobaciones de número. Sin ella, un resultado que
+pueda dar la vuelta hasta el rango de las etiquetas (0x7F000000\-0x7FFFFFFF)
+se vuelve a comprobar. Déjela desactivada en un programa que desborda a
+propósito (hashes, generadores aleatorios).
+.TP
 .BR \-fclobbers\-strict ", " \-fno\-clobbers\-strict
 Estricto: las promociones de una función usan solo registros que su lista
 nombra, así las listas siguen siendo ciertas (siempre activo con

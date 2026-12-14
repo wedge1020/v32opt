@@ -1441,6 +1441,42 @@ is written before it is read on every way out. A loop that fails keeps its copy;
 the output of a v32lua that writes no `var=`. The rules are in
 [doc/hints.md](doc/hints.md).
 
+### Integer-mode number checks (`v32lua --int`)
+
+`-L lua`, `-O1` and up, part of `peephole-lua-checks`. In `v32lua --int` output
+(`;@hints ... num=int`) a value is a number when, read as a signed word, it is at
+most `0x7EFFFFFF` (`math.maxinteger`); the tags take `0x7F000000`-`0x7FFFFFFF`.
+Every arithmetic operand is checked with
+
+```vircon32
+    MOV R0, R1 / AND R0, BOXED_TESTMASK / IEQ R0, NAN_VALUE / JF R0, ok
+    ;@cold { MOV R0, R1 / CALL __arith_coerce / MOV R1, R0 ;@cold }
+ok: ...
+```
+
+The pass keeps a value range for each register, tracked frame word and global
+word, and deletes the check (and its cold block) when the range proves a
+number: an integer immediate, a value checked before, a copy, a `for` counter
+with `from=`, `to=` and `stepval=` on its hint line, the branch of an integer
+compare, or integer arithmetic whose result cannot reach the tags (`AND R1, 0xFF`,
+the sum of two small values, `IMOD` by a constant, a compare's 0 or 1). The CPU
+wraps integer arithmetic (32 bits), so a result that *could* wrap into the tags
+keeps its check: in `for i = 1, n do g = i + 1 ... end` the check of `g` stays,
+in `for i = 1, 10` it goes. A check whose cold block only coerces a value that
+was already coerced is dropped in both modes.
+
+`-fint-assume-no-tag-wrap` (off at every level) tells the pass that this
+program's integer arithmetic on numbers never leaves
+`math.mininteger`..`math.maxinteger`; results of arithmetic on numbers then
+stay numbers and more checks go (Breakout at `-O3`: 303 checks, 289 with it).
+Leave it off for a program that overflows on purpose (hashes, random number
+generators): there a wrapped value in the tag range would skip its check.
+
+Output of a v32lua older than 20261214-dev has no `num=int`; its defines
+(`BOXED_TESTMASK 0xFF000000`, `NAN_VALUE 0x7F000000`) give it away, and
+`v32opt` treats it as integer output with one warning. With `num=int`,
+`lua-loop-var` also takes integer exit tests (`IGT`, `ILT`, `IGE`, `ILE`).
+
 ### Tuning the loop passes
 
 The limits of the loop passes are command-line settings (`-f<name>=N`), so a

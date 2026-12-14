@@ -348,6 +348,12 @@ simply not helped), and `promote-loops` keeps a loop's counter in a register acr
 calls in its body when `v32lua` says which registers each routine changes (`-fno-promote-loops-calls`
 turns that last part off; `-fno-lua-loop-var` turns off the other).
 
+**`v32lua --int` output?** Use `-L lua` as for float output: `v32opt` reads `num=int` from the header (or, for an
+older `v32lua`, the integer defines, with a warning) and removes the integer number checks it can prove. If you
+know the program's integer arithmetic never overflows (no hashes or random generators that count on wrap-around),
+add `-fint-assume-no-tag-wrap` (off at every level) and more checks go: Breakout at `-O3` has 303 checks, 289 with
+it.
+
 **A warning that `;@v` is on an instruction that accesses no memory?** The `;@v` hint (volatile) belongs
 on a load or a store only. `v32opt` reports a misplaced one once, when it reads the file, and carries on;
 fix the compiler or the hand-written line.
