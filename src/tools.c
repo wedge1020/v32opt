@@ -74,6 +74,7 @@ const char *opt_type_names[]       = {
     [OPT_PEEPHOLE_REPEAT_IMM]      = "peephole-repeat-imm",
     [OPT_LOOP_STRENGTH]            = "loop-strength",
     [OPT_LUA_LOOP_VAR]             = "lua-loop-var",
+    [OPT_LUA_LOOP_VERSION]         = "lua-loop-version",
     [OPT_PEEPHOLE_ABS]             = "peephole-abs",
     [OPT_LOOP_HOIST]               = "loop-hoist"
 };

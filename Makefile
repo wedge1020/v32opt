@@ -141,7 +141,8 @@ monofiles:
 SIM_TESTS = peephole-dead-regs loop-strength frame-cleanup peephole-repeat-imm \
             peephole-copies-imm constant-folding-entries promote-save \
             lua-function-bounds dce-reach string-ops peephole-jumps-labels \
-            lua-loop-var liveness-trust promote-loops-calls lua-returns lua-checks
+            lua-loop-var liveness-trust promote-loops-calls lua-returns lua-checks \
+            lua-loop-version
 SIBLING_V32AS  = $(abspath $(CURDIR)/../v32as/bin/v32as)
 SIBLING_V32SIM = $(abspath $(CURDIR)/../v32sim/bin/v32sim)
 TEST_V32AS  := $(or $(V32AS),$(if $(wildcard $(SIBLING_V32AS)),$(SIBLING_V32AS)),$(shell command -v v32as 2>/dev/null))

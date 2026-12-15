@@ -149,8 +149,12 @@ plus trivial leaf-function inlining, loop inversion, full and partial unrolling 
 .RI ( loop\-strength ),
 loop\-invariant code motion
 .RI ( loop\-hoist )
-and removal of repeated immediate loads
-.RI ( peephole\-repeat\-imm ).
+removal of repeated immediate loads
+.RI ( peephole\-repeat\-imm )
+and, with
+.BR "\-L lua" ,
+loop copies without the table checks of global tables
+.RI ( lua\-loop\-version ).
 The most aggressive tier:
 sweeping structural changes, with the highest chance of breaking a
 program.
@@ -163,6 +167,8 @@ but without the loop passes (inversion, unrolling, index folding,
 .IR loop\-hoist )
 and without
 .I peephole\-repeat\-imm
+and
+.I lua\-loop\-version
 (a placeholder for a dedicated size-focused tier).
 .RE
 .TP
@@ -261,7 +267,7 @@ constant\-folding, omit\-frame\-pointers, inline, promote\-regs,
 promote\-leaf, promote\-loops, loop\-invert, loop\-unroll, loop\-index,
 loop\-strength, loop\-unroll\-partial, loop\-hoist,
 peephole\-repeat\-imm, peephole\-abs,
-peephole\-lua\-checks and lua\-loop\-var (\-L lua), promote\-loops\-calls
+peephole\-lua\-checks, lua\-loop\-var and lua\-loop\-version (\-L lua), promote\-loops\-calls
 .fi
 .RE
 .IP
@@ -750,7 +756,33 @@ do writes of
 .BR Rd ,
 calls, directives, volatile instructions and
 .BR MOVS / SETS / CMPS .
+.TP
+.I lua\-loop\-version
+.RB ( "\-L lua" " only)"
+A loop that checks a global table on every pass
+.RB ( t[i]
+with
+.B t
+global) is copied. Before the loop each such word is checked once to hold a table; in
+.B v32lua \-\-int
+output, for a counted loop whose index is the counter minus a constant, the counter's range
+(its start and the limit, from the
+.B ;@loop
+line) is also tested once against the table's array part. The copy then runs without
+those checks; when a test fails the original loop runs. Where the loop may change a word
+(a store to it, a call that may store to globals), the copy goes on in the original loop
+at that point. Refused when that would happen on the loop's common path before any check
+is saved. A global whose address the program takes is never a candidate; one whose address
+only appears as a number (a
+.B %define
+at its address) is dropped by any store through a register or through that name.
+.BR loop\-invert
+also turns the copies. Off at
+.BR \-Os ;
+.B \-fno\-lua\-loop\-version
+turns it off. The code grows (ARCAVITA: 2.8%).
 .SS "Memory-to-register promotion"
+
 The three promotion passes
 .RI ( promote\-regs ,
 .IR promote\-leaf ,

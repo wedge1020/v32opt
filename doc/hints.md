@@ -154,6 +154,11 @@ followed by `MOV [BP+v], Rk`; the counter slot is written once in the loop, by t
 from outside, no address is taken, the function has no computed jump (v32lua's closure return excepted), nothing in
 the loop is volatile; and on every way out of the loop the word is written before it is read, up to a `RET` or
 `HLT`. A loop that fails any of these keeps its copy. An older v32lua that writes no `var=` is simply not touched.
+`lua-loop-version` (`-O3`) uses `counter=`, `limit=` and `stepval=` (positive) of a `num=int` loop to make its
+bounds test once, in front of the loop copy: the counter's start must be at least the index offset and the limit
+below the array capacity plus that offset; the limit slot must not be stored to in the loop. It drops `var=` from
+the copied loop's line (`lua-loop-var` runs first and has used it by then), and both the copy and the original keep
+the other facts.
 
 A measured profile (`--profile`) that covers the loop outranks `hot` and `cold` on the
 loop and on its function; where the profile has nothing to say, the hints decide. An
@@ -283,6 +288,8 @@ These are *not* read yet; compilers may write them and old `v32opt`s ignore them
 * `testing/vars/run.sh` — `;@var` / `;@home` after register promotion (see srcmarks.md).
 * `testing/hints/run.sh` — volatile accesses survive every optimization level; a misplaced `;@v` gives one warning.
 * `testing/lua-loop-var/run.sh` — `var=`: the loops that are rewritten, the refusals, an input without `var=`.
+* `testing/lua-loop-version/run.sh` — loop copies over global tables: the checks and bounds tests made once, the
+  cases that run the original loop, the stores that keep a loop from being copied.
 * `testing/hints/run_requests.sh` — the requests: which functions `-finline` inlines under
   `inline` / `alwaysinline` / `hot` / `cold` (and with `-finline-max=0`), how many copies of
   a loop body each `;@loop` leaves (`requests_inline.c` and `requests_loops.c` made the `.asm`

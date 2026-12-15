@@ -354,6 +354,12 @@ know the program's integer arithmetic never overflows (no hashes or random gener
 add `-fint-assume-no-tag-wrap` (off at every level) and more checks go: Breakout at `-O3` has 303 checks, 289 with
 it.
 
+**Loops over global tables?** At `-O3`, `lua-loop-version` copies a loop that indexes global tables (`t[i]` with `t`
+global): the copy checks once, before the loop, that each one holds a table (and, in `--int` output, that the counted
+loop's index range fits the array part), then runs without those checks. Same results, about 2-3% more code;
+`-fno-lua-loop-version` turns it off, and `-Os` leaves it out. Add `-d` to see which loops were copied
+(`; [DEBUG lua-loop-version] loop ... copied`).
+
 **A warning that `;@v` is on an instruction that accesses no memory?** The `;@v` hint (volatile) belongs
 on a load or a store only. `v32opt` reports a misplaced one once, when it reads the file, and carries on;
 fix the compiler or the hand-written line.

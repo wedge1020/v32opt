@@ -28,6 +28,22 @@
   var_x`, a data word, its address as a number elsewhere, as in the `_ENV` name table) is never tracked. Breakout
   (float, `-O3`): 262 -> 240 number checks.
 * **`lua-loop-var` takes integer loops** (`IGT`/`ILT`/`IGE`/`ILE` exit tests) in `num=int` output.
+* **New pass `lua-loop-version`** (`-O3`, `-L lua`, `-flua-loop-version`; off at `-Os`): a loop that checks a global
+  table on every pass (`t[i]` with `t` global) is copied. In front of it each such word is checked once to hold a
+  table and, in `--int` output, a counted loop's index range (start and limit from the `;@loop` line, index = counter
+  minus a constant) is tested once against the array part; the copy runs without those checks, the original loop
+  otherwise. Where the loop may change a word the copy continues in the original loop; a loop where that could
+  happen on its common path before a check is saved is left alone. Dead code left in the copy is removed, so the
+  other passes see its facts. ARCAVITA (`--int`, `-O3`, 4400 frames): 22.76% -> 21.75% CPU (-4.4% cycles), big
+  colony 34.12% -> 31.94%; Breakout -3.6% cycles (`--int`), -3.8% (float); 2-3% more code. Same game state.
+  `testing/lua-loop-version` checks it.
+* **`loop-invert` turns the copies of `lua-loop-version`** too: for them the exit need not follow the back edge
+  (a `JMP` to it is added).
+* **Calls keep global facts when they only store to runtime words.** Every Lua function stores the return count
+  (`[RET_COUNT]`, a `%define`), which counted as a store that may reach any global, so no user function kept them.
+  A store through a `%define` name at no global's address now keeps them; one at a global's address (an alias)
+  drops the globals whose address appears as a number, as does a store through a register. Two `var_` names at one
+  address are treated as address-taken.
 * **Fix: a float `for` loop in integer-mode output (`for x = 0.0, 1.0, 0.25`) ran once.** Its limit was folded as
   the integer `1`. The pass now tells the counter's kind from the store of its step (`IADD`/`ISUB`: integer) and
   folds and ranges only integer loops. `testing/lua-checks` (`intfloop.asm`) and v32lua's `intmode/03_int_floats`

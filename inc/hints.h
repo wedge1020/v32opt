@@ -88,6 +88,7 @@ typedef struct {
 
 const LoopFacts *hints_loop_facts (const AsmNode *loop_label);   // NULL: none (or the label was cloned)
 void           hints_loop_drop_var (const AsmNode *loop_label);  // the 'var=' fact no longer holds: forget it, and take it off the ';@loop' line
+bool           hints_loop_copy  (const AsmNode *from, AsmNode *to);  // lua-loop-version: the facts of loop `from` on its copy `to` (no var=)
 bool           node_in_cold_block (const AsmNode *);             // the node lies in a ';@cold' block
 const FnHints *hints_fn_of_call   (const AsmNode *call);         // the ';@fn' of a direct CALL's target, or NULL
 

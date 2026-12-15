@@ -159,8 +159,12 @@ más la inserción en línea de funciones hoja triviales , la inversión de bucl
 .RI ( loop\-strength ),
 la extracción de código invariante
 .RI ( loop\-hoist )
-y la eliminación de cargas repetidas de inmediatos
-.RI ( peephole\-repeat\-imm ).
+la eliminación de cargas repetidas de inmediatos
+.RI ( peephole\-repeat\-imm )
+y, con
+.BR "\-L lua" ,
+copias de bucles sin las comprobaciones de tablas globales
+.RI ( lua\-loop\-version ).
 El nivel más
 agresivo: cambios estructurales profundos, con la mayor probabilidad de
 romper un programa.
@@ -173,6 +177,8 @@ pero sin las pasadas de bucle (inversión, desenrollado, plegado de índices,
 .IR loop\-hoist )
 y sin
 .I peephole\-repeat\-imm
+ni
+.I lua\-loop\-version
 (un marcador de posición para un nivel dedicado al tamaño).
 .RE
 .TP
@@ -251,7 +257,7 @@ constant\-folding, omit\-frame\-pointers, inline, promote\-regs,
 promote\-leaf, promote\-loops, loop\-invert, loop\-unroll, loop\-index,
 loop\-strength, loop\-unroll\-partial, loop\-hoist,
 peephole\-repeat\-imm, peephole\-abs,
-peephole\-lua\-checks y lua\-loop\-var (\-L lua), promote\-loops\-calls
+peephole\-lua\-checks, lua\-loop\-var y lua\-loop\-version (\-L lua), promote\-loops\-calls
 .fi
 .RE
 .IP
@@ -763,6 +769,30 @@ las escrituras de
 .BR Rd ,
 las llamadas, las directivas, las instrucciones volátiles y
 .BR MOVS / SETS / CMPS .
+.TP
+.I lua\-loop\-version
+.RB ( "\-L lua" " solamente)"
+Se copia un bucle que comprueba una tabla global en cada vuelta
+.RB ( t[i]
+con
+.B t
+global). Delante del bucle se comprueba una vez que cada una de esas palabras contiene una tabla; en la salida de
+.BR "v32lua \-\-int" ,
+para un bucle contado cuyo índice es el contador menos una constante, el rango del contador (su inicio y el
+límite, de la línea
+.BR ;@loop )
+también se prueba una vez contra la parte de array de la tabla. La copia corre sin esas comprobaciones; si una
+prueba falla, corre el bucle original. Donde el bucle puede cambiar una palabra (un almacenamiento en ella, una
+llamada que puede escribir globales), la copia sigue en el bucle original en ese punto. Se rechaza cuando eso
+ocurriría en el camino común del bucle antes de ahorrar alguna comprobación. Una global cuya dirección toma el
+programa nunca es candidata; una cuya dirección solo aparece como número (un
+.B %define
+en su dirección) se pierde con cualquier almacenamiento a través de un registro o de ese nombre.
+.B loop\-invert
+también invierte las copias. Desactivada en
+.BR \-Os ;
+.B \-fno\-lua\-loop\-version
+la desactiva. El código crece (ARCAVITA: 2,8%).
 .SS "Promoción de memoria a registros"
 Las tres pasadas de promoción
 .RI ( promote\-regs ,

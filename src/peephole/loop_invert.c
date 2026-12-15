@@ -183,10 +183,21 @@ int peephole_loop_invert(AsmNode *head)
         char ebuf[128];
         const char *exit_label = target_text(jf, ebuf, sizeof(ebuf));
         LiLabel *ex = exit_label ? li_find(exit_label) : NULL;
-        if (!ex || ex->duplicate || !falls_into(p, exit_label) || !jf->next) {
+        // A loop copy made by lua-loop-version sits right in front of its
+        // original, so its exit does not follow its back edge: it gets an
+        // explicit jump to the exit after the inverted test instead.
+        bool is_copy = strstr(tgt, "v32opt_tv") != NULL;
+        bool need_exit_jmp = false;
+        if (ex && !ex->duplicate && jf->next && !falls_into(p, exit_label)) {
+            if (!is_copy) { p = nextp; continue; }
+            need_exit_jmp = true;
+        }
+        if (!ex || ex->duplicate || !jf->next) {
             p = nextp;
             continue;
         }
+        char exit_copy[128];
+        safe_str_copy(exit_copy, exit_label, sizeof(exit_copy));
 
         if (!trigger_allowed()) { p = nextp; continue; }                  // --trigger-max: one slot per loop
 
@@ -246,6 +257,14 @@ int peephole_loop_invert(AsmNode *head)
         jt->next = p;
         p->prev->next = jt;
         p->prev = jt;
+        if (need_exit_jmp) {
+            snprintf(raw, sizeof(raw), "    JMP %s", exit_copy);
+            AsmNode *xj = create_node(raw, OP_JMP, "JMP", exit_copy, NULL);
+            xj->prev = p->prev;
+            xj->next = p;
+            p->prev->next = xj;
+            p->prev = xj;
+        }
         remove_node(p);
 
         optimizations++;

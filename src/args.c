@@ -37,6 +37,7 @@ static void set_opt_level(OptConfig *cfg, int level) {
     cfg -> opt_loop_unroll_partial       = false;
     cfg -> opt_peephole_lua_checks       = false;
     cfg -> opt_lua_loop_var              = false;
+    cfg -> opt_lua_loop_version          = false;
     cfg -> opt_peephole_repeat_imm       = false;
     cfg -> opt_peephole_abs              = false;
     cfg -> opt_loop_hoist                = false;
@@ -90,6 +91,7 @@ static void set_opt_level(OptConfig *cfg, int level) {
     cfg -> opt_loop_hoist                = true;
     cfg -> opt_loop_unroll_partial       = true;
     cfg -> opt_peephole_repeat_imm       = true;   // cleans up after loop-unroll
+    cfg -> opt_lua_loop_version          = true;   // (-L lua only)
 
     if (level                           == 3) return;
     cfg -> opt_loop_invert               = false;
@@ -99,6 +101,7 @@ static void set_opt_level(OptConfig *cfg, int level) {
     cfg -> opt_loop_hoist                = false;
     cfg -> opt_loop_unroll_partial       = false;
     cfg -> opt_peephole_repeat_imm       = false;
+    cfg -> opt_lua_loop_version          = false;   // copies loops
     //cfg->opt_inline = false;
     //cfg->opt_peephole_immediate_prop = false;
 }
@@ -111,6 +114,7 @@ static bool handle_f_arg(const char *arg, OptConfig *cfg, int *max_passes) {
         if (strcmp(name, "peephole-pairs") == 0) cfg->opt_peephole_pairs = false;
         else if (strcmp(name, "peephole-lua-checks") == 0) cfg->opt_peephole_lua_checks = false;
         else if (strcmp(name, "lua-loop-var") == 0) cfg->opt_lua_loop_var = false;
+        else if (strcmp(name, "lua-loop-version") == 0) cfg->opt_lua_loop_version = false;
         else if (strcmp(name, "int-assume-no-tag-wrap") == 0) cfg->opt_int_assume_no_tag_wrap = false;
         else if (strcmp(name, "peephole-algebra") == 0) cfg->opt_peephole_algebra = false;
         else if (strcmp(name, "peephole-compiler-myopia") == 0) cfg->opt_peephole_compiler_myopia = false;
@@ -174,6 +178,7 @@ static bool handle_f_arg(const char *arg, OptConfig *cfg, int *max_passes) {
     if (strcmp(arg, "peephole-pairs") == 0) cfg->opt_peephole_pairs = true;
     else if (strcmp(arg, "peephole-lua-checks") == 0) cfg->opt_peephole_lua_checks = true;
     else if (strcmp(arg, "lua-loop-var") == 0) cfg->opt_lua_loop_var = true;
+    else if (strcmp(arg, "lua-loop-version") == 0) cfg->opt_lua_loop_version = true;
     else if (strcmp(arg, "int-assume-no-tag-wrap") == 0) cfg->opt_int_assume_no_tag_wrap = true;
     else if (strcmp(arg, "peephole-algebra") == 0) cfg->opt_peephole_algebra = true;
     else if (strcmp(arg, "peephole-compiler-myopia") == 0) cfg->opt_peephole_compiler_myopia = true;
@@ -255,8 +260,8 @@ void print_usage(const char *prog_name)
     fprintf(stdout, "  -O2                      -O1 + cse, dce, constant-folding,\n");
     fprintf(stdout, "                           omit-frame-pointers, promote-regs,\n");
     fprintf(stdout, "                           promote-leaf, promote-loops, lua-loop-var (-L lua)\n");
-    fprintf(stdout, "  -O3                      -O2 + inline, loop-invert, loop-unroll, loop-index,\n                           loop-strength, loop-hoist, loop-unroll-partial,\n                           peephole-repeat-imm (aggressive; could break)\n");
-    fprintf(stdout, "  -Os                      -O3 without the loop passes and peephole-repeat-imm\n\n");
+    fprintf(stdout, "  -O3                      -O2 + inline, loop-invert, loop-unroll, loop-index,\n                           loop-strength, loop-hoist, loop-unroll-partial,\n                           peephole-repeat-imm, lua-loop-version (-L lua) (aggressive; could break)\n");
+    fprintf(stdout, "  -Os                      -O3 without the loop passes, lua-loop-version and peephole-repeat-imm\n\n");
     fprintf(stdout, "Individual Optimization Toggles:\n");
     fprintf(stdout, "  -f<name>                 Enable specific pass (e.g., -fpeephole-algebra)\n");
     fprintf(stdout, "  -fno-<name>              Disable specific pass (e.g., -fno-inline)\n\n");
@@ -268,7 +273,7 @@ void print_usage(const char *prog_name)
     fprintf(stdout, "  inline, cse, dce, constant-folding, promote-regs, promote-leaf,\n");
     fprintf(stdout, "  promote-loops, omit-frame-pointers, peephole-compiler-myopia,\n");
     fprintf(stdout, "  peephole-zero-test, peephole-dead-regs, peephole-copies,\n  peephole-repeat-imm, peephole-abs,\n");
-    fprintf(stdout, "  loop-invert, loop-unroll, loop-index, loop-strength,\n  loop-hoist, loop-unroll-partial, lua-loop-var (-L lua)\n");
+    fprintf(stdout, "  loop-invert, loop-unroll, loop-index, loop-strength,\n  loop-hoist, loop-unroll-partial, lua-loop-var (-L lua), lua-loop-version (-L lua)\n");
     fprintf(stdout, "  promote-loops-calls      (part of promote-loops, on with it) loops whose CALLs keep\n                           a register (';@fn F clobbers='); -fno-promote-loops-calls: CALL-free loops only\n");
     fprintf(stdout, "  int-assume-no-tag-wrap   (off at every -O level; -L lua, v32lua --int output) assume integer arithmetic\n                           on numbers never leaves math.mininteger..math.maxinteger, so its results stay\n                           numbers: peephole-lua-checks may then drop more number checks\n");
     fprintf(stdout, "  clobbers-hints           (on) read ';@fn F clobbers=' lists; -fno-clobbers-hints ignores them\n");

@@ -160,8 +160,12 @@ plus l'intégration des fonctions feuilles triviales , l'inversion de boucles, l
 .RI ( loop\-strength ),
 l'extraction du code invariant
 .RI ( loop\-hoist )
-et la suppression des chargements répétés d'immédiats
-.RI ( peephole\-repeat\-imm ).
+la suppression des chargements répétés d'immédiats
+.RI ( peephole\-repeat\-imm )
+et, avec
+.BR "\-L lua" ,
+des copies de boucles sans les vérifications des tables globales
+.RI ( lua\-loop\-version ).
 Le niveau le plus
 agressif : des changements structurels profonds, avec le plus de risques
 de casser un programme.
@@ -174,6 +178,8 @@ mais sans les passes de boucle (inversion, déroulage, repliement d'indice,
 .IR loop\-hoist )
 et sans
 .I peephole\-repeat\-imm
+ni
+.I lua\-loop\-version
 (un emplacement réservé pour un niveau dédié à la taille).
 .RE
 .TP
@@ -251,7 +257,7 @@ constant\-folding, omit\-frame\-pointers, inline, promote\-regs,
 promote\-leaf, promote\-loops, loop\-invert, loop\-unroll, loop\-index,
 loop\-strength, loop\-unroll\-partial, loop\-hoist,
 peephole\-repeat\-imm, peephole\-abs,
-peephole\-lua\-checks et lua\-loop\-var (\-L lua), promote\-loops\-calls
+peephole\-lua\-checks, lua\-loop\-var et lua\-loop\-version (\-L lua), promote\-loops\-calls
 .fi
 .RE
 .IP
@@ -761,6 +767,30 @@ d'appel, ou dont l'adresse est prise, arrête la recherche, de même que les
 .BR Rd ,
 les appels, les directives, les instructions volatiles et
 .BR MOVS / SETS / CMPS .
+.TP
+.I lua\-loop\-version
+.RB ( "\-L lua" " seulement)"
+Une boucle qui vérifie une table globale à chaque tour
+.RB ( t[i]
+avec
+.B t
+globale) est copiée. Devant la boucle, chacun de ces mots est vérifié une fois comme table ; dans la sortie de
+.BR "v32lua \-\-int" ,
+pour une boucle comptée dont l'indice est le compteur moins une constante, l'intervalle du compteur (son début et
+la limite, de la ligne
+.BR ;@loop )
+est aussi testé une fois contre la partie tableau de la table. La copie s'exécute sans ces vérifications ; si un
+test échoue, la boucle d'origine s'exécute. Là où la boucle peut changer un mot (une écriture dedans, un appel qui
+peut écrire des globales), la copie continue dans la boucle d'origine à cet endroit. Refusée quand cela arriverait
+sur le chemin courant de la boucle avant qu'une vérification soit économisée. Une globale dont le programme prend
+l'adresse n'est jamais candidate ; une globale dont l'adresse n'apparaît que comme nombre (un
+.B %define
+à son adresse) est perdue à toute écriture à travers un registre ou ce nom.
+.B loop\-invert
+inverse aussi les copies. Désactivée en
+.BR \-Os ;
+.B \-fno\-lua\-loop\-version
+la désactive. Le code grossit (ARCAVITA : 2,8 %).
 .SS "Promotion de la mémoire en registres"
 Les trois passes de promotion
 .RI ( promote\-regs ,

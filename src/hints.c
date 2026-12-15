@@ -57,6 +57,25 @@ void hints_loop_drop_var(const AsmNode *label) {
     }
 }
 
+// A copy of a loop (lua-loop-version) gets the facts of the original on its start label, without 'var=':
+// the copy has no ';@loop' line, and lua-loop-var leaves both loops alone.
+bool hints_loop_copy(const AsmNode *from, AsmNode *to) {
+    const LoopFacts *lf = hints_loop_facts(from);
+    if (!lf || !to) return false;
+    LoopFacts c = *lf;                                          // before a realloc moves it
+    if (g_lf_n == g_lf_cap) {
+        int ncap = g_lf_cap ? g_lf_cap * 2 : 16;
+        LoopFacts *p = realloc(g_lf, (size_t)ncap * sizeof(LoopFacts));
+        if (!p) return false;
+        g_lf = p; g_lf_cap = ncap;
+    }
+    c.label = to;
+    c.has_var = false;
+    g_lf[g_lf_n++] = c;
+    to->hints |= NH_LOOP_FACTS;
+    return true;
+}
+
 bool node_is_volatile(const AsmNode *n) {
     return n && (n->hints & NH_VOLATILE) != 0;
 }

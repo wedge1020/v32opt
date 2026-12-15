@@ -100,6 +100,7 @@ typedef struct {
     int       slot_off[MAX_SLOTS];
     int       nglobs;
     char      glob_name[MAX_GLOBS][64];
+    bool      glob_weak[MAX_GLOBS];  // its address shows as a number: a store through a register may reach it
     Loop      loops[MAX_LOOPS];
     int       nloops;
     bool      frame_ok;          // frame words reachable only by name
@@ -133,27 +134,84 @@ bool lua_int_numbers(void) {
 // may write them, so they are never tracked. Sorted, for bsearch.
 static char **g_esc;
 static int    g_nesc;
+// Global words whose address shows only as a number (v32lua's _ENV name table, a constant that happens to be equal):
+// only a store through a register, MOVS/SETS, or a call that may make one can reach them. They are tracked, and
+// those kill them ("weak" words).
+static char **g_wesc;
+static int    g_nwesc;
 // Call targets that cannot change any global word (no store to one, no computed call or jump, no call to one that
 // can: no Lua code can run in them, a metamethod included). Sorted by name.
-typedef struct { char *name; bool keeps; } KeepEnt;
+typedef struct { char *name; bool keeps; bool keeps_num; } KeepEnt;
 static KeepEnt *g_keep;
 static int      g_nkeep;
 
+// Named words other than globals that are a numeric %define ("%define RET_COUNT 0x37"), and the addresses of the
+// global words: a store to such a word reaches a global only when its address is one of those (and then the global
+// is a weak one: the number shows in the %define). Sorted, for bsearch.
+typedef struct { char *name; long long addr; } DefEnt;
+static DefEnt    *g_def;
+static int        g_ndef;
+static long long *g_vaddr;
+static int        g_nvaddr;
+
 static int cmp_str(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+static int cmp_def(const void *a, const void *b) { return strcmp(((const DefEnt *)a)->name, ((const DefEnt *)b)->name); }
+static int cmp_ll(const void *a, const void *b) {
+    long long x = *(const long long *)a, y = *(const long long *)b;
+    return (x > y) - (x < y);
+}
 static int cmp_keep(const void *a, const void *b) { return strcmp(((const KeepEnt *)a)->name, ((const KeepEnt *)b)->name); }
 
 static bool glob_escaped(const char *name) {
     return g_nesc > 0 && bsearch(&name, g_esc, (size_t)g_nesc, sizeof(char *), cmp_str) != NULL;
 }
+static bool glob_weak(const char *name) {
+    return g_nwesc > 0 && bsearch(&name, g_wesc, (size_t)g_nwesc, sizeof(char *), cmp_str) != NULL;
+}
+
+// A store to the named word 'op' (not a global, not a frame word): 0 when it cannot reach a global word (a numeric
+// %define whose address no global has), 1 when it may reach a weak one (its address is a global's), 2 when it is
+// not known (any other name, or an offset).
+static int named_store_reach(const Operand *op) {
+    if (op->mode != MODE_INDIRECT || get_reg_index(op->reg) >= 0) return 0;
+    if (strncmp(op->reg, "var_", 4) == 0) return 2;
+    if (op->offset != 0 || g_ndef == 0) return 2;
+    DefEnt key = { (char *)op->reg, 0 };
+    const DefEnt *d = bsearch(&key, g_def, (size_t)g_ndef, sizeof(DefEnt), cmp_def);
+    if (!d) return 2;
+    long long a = d->addr & 0xFFFFFFFFLL;
+    return (g_nvaddr > 0 && bsearch(&a, g_vaddr, (size_t)g_nvaddr, sizeof(long long), cmp_ll)) ? 1 : 0;
+}
 
 static bool call_keeps_globals(const AsmNode *call) {
     if (!call->has_dst || call->dst_op.mode != MODE_IMMEDIATE || g_nkeep == 0) return false;
-    KeepEnt key = { (char *)call->dst_op.raw, false };
+    KeepEnt key = { (char *)call->dst_op.raw, false, false };
     char buf[128];
     safe_str_copy(buf, call->dst_op.raw, sizeof(buf));
     key.name = trim(buf);
     const KeepEnt *e = bsearch(&key, g_keep, (size_t)g_nkeep, sizeof(KeepEnt), cmp_keep);
     return e && e->keeps;
+}
+
+// ... and never stores through a register either (so it keeps the weak words too)
+static bool call_keeps_weak(const AsmNode *call) {
+    if (!call->has_dst || call->dst_op.mode != MODE_IMMEDIATE || g_nkeep == 0) return false;
+    KeepEnt key = { NULL, false, false };
+    char buf[128];
+    safe_str_copy(buf, call->dst_op.raw, sizeof(buf));
+    key.name = trim(buf);
+    const KeepEnt *e = bsearch(&key, g_keep, (size_t)g_nkeep, sizeof(KeepEnt), cmp_keep);
+    return e && e->keeps && e->keeps_num;
+}
+
+// a write to memory through a register (not the frame, not a word by name): it may reach a weak word
+static bool stores_through_reg(const AsmNode *x) {
+    if (x->type == OP_MOVS || x->type == OP_SETS) return true;
+    if (!x->has_dst || x->dst_op.mode != MODE_INDIRECT || x->type == OP_PUSH) return false;
+    if (x->type == OP_JMP || x->type == OP_JT || x->type == OP_JF || x->type == OP_CALL) return false;
+    if (get_reg_index(x->dst_op.reg) < 0) return false;            // a named word
+    if (str_case_eq(x->dst_op.reg, "BP") || str_case_eq(x->dst_op.reg, "SP")) return false;
+    return true;
 }
 
 static bool is_glob_name(const char *s) { return strncmp(s, "var_", 4) == 0; }
@@ -171,8 +229,13 @@ static bool is_named_word(const Operand *op) {
 static void globals_free(void) {
     for (int i = 0; i < g_nesc; i++) free(g_esc[i]);
     free(g_esc); g_esc = NULL; g_nesc = 0;
+    for (int i = 0; i < g_nwesc; i++) free(g_wesc[i]);
+    free(g_wesc); g_wesc = NULL; g_nwesc = 0;
     for (int i = 0; i < g_nkeep; i++) free(g_keep[i].name);
     free(g_keep); g_keep = NULL; g_nkeep = 0;
+    for (int i = 0; i < g_ndef; i++) free(g_def[i].name);
+    free(g_def); g_def = NULL; g_ndef = 0;
+    free(g_vaddr); g_vaddr = NULL; g_nvaddr = 0;
 }
 
 static void esc_add(char ***arr, int *n, int *cap, const char *s, size_t len) {
@@ -224,7 +287,7 @@ static void globals_build(AsmNode *head) {
     //     another %define) may reach it through a register: escaped too. So is a word whose address is not a number.
     {
         typedef struct { char name[64]; long long addr; } VarAddr;
-        VarAddr *va = NULL; int nva = 0, vcap = 0;
+        VarAddr *va = NULL; int nva = 0, vcap = 0, wcap = 0, dcap = 0;
         for (AsmNode *n = head; n; n = n->next) {
             if (!n->raw) continue;
             const char *s = n->raw;
@@ -233,7 +296,8 @@ static void globals_build(AsmNode *head) {
             k += 7 + strspn(s + k + 7, " \t");
             size_t a = k;
             while (ident_char((unsigned char)s[k])) k++;
-            if (k - a < 5 || k - a >= 64 || strncmp(s + a, "var_", 4) != 0) continue;
+            if (k == a || k - a >= 64) continue;
+            bool is_var = k - a >= 5 && strncmp(s + a, "var_", 4) == 0;
             char val[64];
             size_t v0 = k + strspn(s + k, " \t"), vl = strcspn(s + v0, " \t;\r\n");
             char *end = NULL;
@@ -241,6 +305,22 @@ static void globals_build(AsmNode *head) {
             if (vl > 0 && vl < sizeof(val)) {
                 memcpy(val, s + v0, vl); val[vl] = '\0';
                 addr = strtoll(val, &end, 0);
+            }
+            if (!is_var) {                                  // another numeric %define: a word a store may name
+                if (!end || *end || vl == 0) continue;
+                if (g_ndef >= dcap) {
+                    int nc = dcap ? dcap * 2 : 64;
+                    DefEnt *nd = realloc(g_def, (size_t)nc * sizeof(DefEnt));
+                    if (!nd) continue;                      // not listed: a store to it stays "not known"
+                    g_def = nd; dcap = nc;
+                }
+                g_def[g_ndef].name = malloc(k - a + 1);
+                if (!g_def[g_ndef].name) continue;
+                memcpy(g_def[g_ndef].name, s + a, k - a);
+                g_def[g_ndef].name[k - a] = '\0';
+                g_def[g_ndef].addr = addr;
+                g_ndef++;
+                continue;
             }
             if (!end || *end || vl == 0) { esc_add(&g_esc, &g_nesc, &cap, s + a, k - a); continue; }
             if (nva >= vcap) {
@@ -273,14 +353,31 @@ static void globals_build(AsmNode *head) {
                     if (end && !*end)
                         for (int i = 0; i < nva; i++)
                             if ((v & 0xFFFFFFFFLL) == (va[i].addr & 0xFFFFFFFFLL))
-                                esc_add(&g_esc, &g_nesc, &cap, va[i].name, strlen(va[i].name));
+                                esc_add(&g_wesc, &g_nwesc, &wcap, va[i].name, strlen(va[i].name));
                 }
                 p = q;
             }
         }
+        // the globals' addresses; two globals at one address: neither is tracked (a store to one changes the other)
+        g_vaddr = malloc((size_t)(nva ? nva : 1) * sizeof(long long));
+        for (int i = 0; g_vaddr && i < nva; i++) g_vaddr[i] = va[i].addr & 0xFFFFFFFFLL;
+        if (g_vaddr) {
+            g_nvaddr = nva;
+            qsort(g_vaddr, (size_t)nva, sizeof(long long), cmp_ll);
+            for (int i = 0; i < nva; i++)
+                for (int j = i + 1; j < nva; j++)
+                    if ((va[i].addr & 0xFFFFFFFFLL) == (va[j].addr & 0xFFFFFFFFLL)) {
+                        esc_add(&g_esc, &g_nesc, &cap, va[i].name, strlen(va[i].name));
+                        esc_add(&g_esc, &g_nesc, &cap, va[j].name, strlen(va[j].name));
+                    }
+        } else {
+            g_ndef = 0;                                     // no address list: no store by name is known harmless
+        }
+        if (g_ndef > 1) qsort(g_def, (size_t)g_ndef, sizeof(DefEnt), cmp_def);
         free(va);
     }
     if (g_nesc > 1) qsort(g_esc, (size_t)g_nesc, sizeof(char *), cmp_str);
+    if (g_nwesc > 1) qsort(g_wesc, (size_t)g_nwesc, sizeof(char *), cmp_str);
 
     // 2. call targets that keep every global word: a least fixed point over the program
     int n = 0;
@@ -329,17 +426,21 @@ static void globals_build(AsmNode *head) {
     }
     if (g_nkeep > 1) qsort(g_keep, (size_t)g_nkeep, sizeof(KeepEnt), cmp_keep);
 
+    // mode 0: keeps (no store to a named word); mode 1: keeps_num (nor through a register), among the ones that keep
+    for (int k = 0; k < g_nkeep; k++) g_keep[k].keeps_num = true;
     int *stamp = calloc((size_t)(n ? n : 1), sizeof(int));
     int *stack = malloc((size_t)(n + 1) * sizeof(int));
     if (!stamp || !stack) {
-        for (int k = 0; k < g_nkeep; k++) g_keep[k].keeps = false;
-    } else {
+        for (int k = 0; k < g_nkeep; k++) g_keep[k].keeps = g_keep[k].keeps_num = false;
+    } else for (int mode = 0; mode < 2; mode++) {
+        #define KF(e) (mode ? (e).keeps_num : (e).keeps)
+        if (mode) for (int k = 0; k < g_nkeep; k++) g_keep[k].keeps_num = g_keep[k].keeps;
         int walk = 0;
         bool changed = true;
         for (int round = 0; changed && round < 64; round++) {
             changed = false;
             for (int k = 0; k < g_nkeep; k++) {
-                if (!g_keep[k].keeps) continue;
+                if (!KF(g_keep[k])) continue;
                 const char *key = g_keep[k].name;
                 Lbl *e = bsearch(&key, lbl, (size_t)nl, sizeof(Lbl), cmp_str);
                 bool touches = (e == NULL);
@@ -365,7 +466,7 @@ static void globals_build(AsmNode *head) {
                             safe_str_copy(b, x->dst_op.raw, sizeof(b));
                             kk.name = trim(b);
                             const KeepEnt *ce = bsearch(&kk, g_keep, (size_t)g_nkeep, sizeof(KeepEnt), cmp_keep);
-                            if (!ce || !ce->keeps) { touches = true; break; }
+                            if (!ce || !KF(*ce)) { touches = true; break; }
                             continue;
                         }
                         if (x->type == OP_JMP || x->type == OP_JT || x->type == OP_JF) {
@@ -383,13 +484,21 @@ static void globals_build(AsmNode *head) {
                             continue;
                         }
                         // a store to a named word (a global, or anything the runtime keeps by name)
-                        if (x->has_dst && is_named_word(&x->dst_op) && x->type != OP_PUSH) { touches = true; break; }
+                        // (a numeric %define whose address no global has cannot be one; one whose address a global has
+                        // can be only a weak one)
+                        if (x->has_dst && is_named_word(&x->dst_op) && x->type != OP_PUSH &&
+                            x->type != OP_JMP && x->type != OP_JT && x->type != OP_JF) {
+                            int reach = named_store_reach(&x->dst_op);
+                            if (reach == 2 || (reach == 1 && mode)) { touches = true; break; }
+                        }
+                        if (mode && (stores_through_reg(x) || node_is_volatile(x))) { touches = true; break; }
                     }
                 }
-                if (touches) { g_keep[k].keeps = false; changed = true; }
+                if (touches) { if (mode) g_keep[k].keeps_num = false; else g_keep[k].keeps = false; changed = true; }
             }
         }
-        if (changed) for (int k = 0; k < g_nkeep; k++) g_keep[k].keeps = false;   // did not settle: trust none
+        if (changed) for (int k = 0; k < g_nkeep; k++) { if (mode) g_keep[k].keeps_num = false; else g_keep[k].keeps = false; }   // did not settle: trust none
+        #undef KF
     }
     free(stamp); free(stack);
     for (int i = 0; i < nl; i++) free(lbl[i].name);
@@ -749,11 +858,18 @@ static void transfer(const Fn *f, int idx, State *st) {
         }
         if (!call_keeps_globals(n))
             for (int g = 0; g < f->nglobs; g++) h_kill(st, H_GLOB(g));
+        else if (!call_keeps_weak(n))
+            for (int g = 0; g < f->nglobs; g++) if (f->glob_weak[g]) h_kill(st, H_GLOB(g));
         if (is_coerce_call(n)) h_set(st, 0, fresh, F_COERCED, I32MIN, I32MAX);
         return;                                    // frame words are out of the callee's reach (frame_ok)
     }
     if (node_is_volatile(n))                          // a volatile access: others may change any global word
         for (int g = 0; g < f->nglobs; g++) h_kill(st, H_GLOB(g));
+    if (stores_through_reg(n))                        // a store through a register may reach a weak word
+        for (int g = 0; g < f->nglobs; g++) if (f->glob_weak[g]) h_kill(st, H_GLOB(g));
+    if (n->has_dst && is_named_word(&n->dst_op) && n->type != OP_PUSH && n->type != OP_JMP &&
+        n->type != OP_JT && n->type != OP_JF && n->type != OP_CALL && named_store_reach(&n->dst_op) == 1)
+        for (int g = 0; g < f->nglobs; g++) if (f->glob_weak[g]) h_kill(st, H_GLOB(g));   // a %define at its address
 
     // memory words written by name
     if (n->has_dst && n->dst_op.mode == MODE_INDIRECT &&
@@ -761,7 +877,10 @@ static void transfer(const Fn *f, int idx, State *st) {
         int hd = holder_of(f, &n->dst_op);
         if (hd >= NREG) {
             int hs = (n->type == OP_MOV && n->has_src) ? holder_of(f, &n->src_op) : -1;
-            if (hs >= 0 && hs < NREG) h_copy(st, hd, hs);
+            if (hs >= 0 && hs < NREG) {
+                if (st->vn[hs] == 0) st->vn[hs] = fresh;   // name the value, so a check of either holder holds for both
+                h_copy(st, hd, hs);
+            }
             else if (n->type == OP_MOV && n->has_src && n->src_op.mode == MODE_IMMEDIATE) {
                 unsigned char nf; long long lo, hi;
                 imm_facts(&n->src_op, &nf, &lo, &hi);
@@ -787,6 +906,7 @@ static void transfer(const Fn *f, int idx, State *st) {
         int hs = holder_of(f, s);
         int off;
         if (hs >= 0) {
+            if (st->vn[hs] == 0) st->vn[hs] = fresh;       // name the value, so a check of either holder holds for both
             h_copy(st, d, hs);
         } else if (s->mode == MODE_IMMEDIATE) {
             unsigned char nf; long long lo, hi;
@@ -1062,6 +1182,8 @@ static int count_writes(const Fn *f, int from, int to, int off, bool mov_only_ok
     return c;
 }
 
+static void twin_range(const Fn *f, int si, const char *lbl, int *lo);
+
 static bool add_loop(Fn *f, int si) {
     if (f->nloops >= MAX_LOOPS) return false;
     const LoopFacts *lf = hints_loop_facts(f->nodes[si]);
@@ -1077,9 +1199,14 @@ static bool add_loop(Fn *f, int si) {
     }
     if (bi < 0) return false;
 
-    // nothing outside the loop may jump into its body (the start label itself is the entry)
+    // nothing outside the loop may jump into its body (the start label itself is the entry). A loop that
+    // lua-loop-version copied is the exception for the copy just above it: the copy runs the same iterations
+    // with the same counter, and leaves it for the same point of this loop (twin_range).
+    int tw_lo = -1;
+    twin_range(f, si, lbl, &tw_lo);
     for (int i = 0; i < f->n; i++) {
         if (i >= si && i <= bi) continue;
+        if (tw_lo >= 0 && i >= tw_lo && i < si) continue;
         const AsmNode *x = f->nodes[i];
         if (x->type != OP_JMP && x->type != OP_JT && x->type != OP_JF) continue;
         int t = find_label_idx(f, branch_label(x));
@@ -1333,6 +1460,47 @@ static int apply_guards(Fn *f) {
 // "IADD SP,k ; POP Rn", so "PUSH Rn ... CALL f ... POP Rn" is often an argument, not a spill (an earlier version of this
 // pass broke __mv_to_table's call that way). Telling them apart needs the callee's arity.
 
+// the holders a function's dataflow tracks: frame words (loop variables, counters, limits, then the others it
+// names) and the global words it names whose address is never taken
+static void fn_holders(Fn *f) {
+    // 2. frame words worth tracking: the ones stored from a register inside a counted loop (the loop variable),
+    //    the counters and limits, then the others the function names, in order (frame_ok: only by name)
+    if (f->frame_ok) {
+        for (int li = 0; li < f->nloops; li++) {
+            const Loop *l = &f->loops[li];
+            for (int i = l->si; i <= l->bi; i++) {
+                const AsmNode *x = f->nodes[i];
+                int o;
+                if (x->type == OP_MOV && x->has_dst && is_bp_slot(&x->dst_op, &o) && x->has_src && x->src_op.mode == MODE_REG &&
+                    o != l->ctr && slot_index(f, o) < 0 && f->nslots < MAX_SLOTS)
+                    f->slot_off[f->nslots++] = o;
+            }
+            if (slot_index(f, l->ctr) < 0 && f->nslots < MAX_SLOTS) f->slot_off[f->nslots++] = l->ctr;
+            if (l->has_lim && slot_index(f, l->lim) < 0 && f->nslots < MAX_SLOTS) f->slot_off[f->nslots++] = l->lim;
+        }
+        for (int i = 0; i < f->n && f->nslots < MAX_SLOTS; i++) {
+            const AsmNode *x = f->nodes[i];
+            int o;
+            if (x->type != OP_MOV) continue;
+            if (x->has_dst && is_bp_slot(&x->dst_op, &o) && slot_index(f, o) < 0) f->slot_off[f->nslots++] = o;
+            if (f->nslots < MAX_SLOTS && x->has_src && is_bp_slot(&x->src_op, &o) && slot_index(f, o) < 0)
+                f->slot_off[f->nslots++] = o;
+        }
+    }
+    // global words [var_x] the function names, whose address is never taken anywhere
+    for (int i = 0; i < f->n && f->nglobs < MAX_GLOBS; i++) {
+        const AsmNode *x = f->nodes[i];
+        if (x->type != OP_MOV) continue;
+        const Operand *ops[2] = { x->has_dst ? &x->dst_op : NULL, x->has_src ? &x->src_op : NULL };
+        for (int k = 0; k < 2 && f->nglobs < MAX_GLOBS; k++) {
+            if (!ops[k] || !is_glob_word(ops[k]) || strlen(ops[k]->reg) >= sizeof(f->glob_name[0])) continue;
+            if (glob_index(f, ops[k]) >= 0 || glob_escaped(ops[k]->reg)) continue;
+            f->glob_weak[f->nglobs] = glob_weak(ops[k]->reg);
+            safe_str_copy(f->glob_name[f->nglobs++], ops[k]->reg, sizeof(f->glob_name[0]));
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // per function
 // ---------------------------------------------------------------------------
@@ -1395,41 +1563,7 @@ static int process_function(AsmNode *entry) {
         }
     }
 
-    // 2. frame words worth tracking: the ones stored from a register inside a counted loop (the loop variable),
-    //    the counters and limits, then the others the function names, in order (frame_ok: only by name)
-    if (f.frame_ok) {
-        for (int li = 0; li < f.nloops; li++) {
-            const Loop *l = &f.loops[li];
-            for (int i = l->si; i <= l->bi; i++) {
-                const AsmNode *x = f.nodes[i];
-                int o;
-                if (x->type == OP_MOV && x->has_dst && is_bp_slot(&x->dst_op, &o) && x->has_src && x->src_op.mode == MODE_REG &&
-                    o != l->ctr && slot_index(&f, o) < 0 && f.nslots < MAX_SLOTS)
-                    f.slot_off[f.nslots++] = o;
-            }
-            if (slot_index(&f, l->ctr) < 0 && f.nslots < MAX_SLOTS) f.slot_off[f.nslots++] = l->ctr;
-            if (l->has_lim && slot_index(&f, l->lim) < 0 && f.nslots < MAX_SLOTS) f.slot_off[f.nslots++] = l->lim;
-        }
-        for (int i = 0; i < f.n && f.nslots < MAX_SLOTS; i++) {
-            const AsmNode *x = f.nodes[i];
-            int o;
-            if (x->type != OP_MOV) continue;
-            if (x->has_dst && is_bp_slot(&x->dst_op, &o) && slot_index(&f, o) < 0) f.slot_off[f.nslots++] = o;
-            if (f.nslots < MAX_SLOTS && x->has_src && is_bp_slot(&x->src_op, &o) && slot_index(&f, o) < 0)
-                f.slot_off[f.nslots++] = o;
-        }
-    }
-    // global words [var_x] the function names, whose address is never taken anywhere
-    for (int i = 0; i < f.n && f.nglobs < MAX_GLOBS; i++) {
-        const AsmNode *x = f.nodes[i];
-        if (x->type != OP_MOV) continue;
-        const Operand *ops[2] = { x->has_dst ? &x->dst_op : NULL, x->has_src ? &x->src_op : NULL };
-        for (int k = 0; k < 2 && f.nglobs < MAX_GLOBS; k++) {
-            if (!ops[k] || !is_glob_word(ops[k]) || strlen(ops[k]->reg) >= sizeof(f.glob_name[0])) continue;
-            if (glob_index(&f, ops[k]) >= 0 || glob_escaped(ops[k]->reg)) continue;
-            safe_str_copy(f.glob_name[f.nglobs++], ops[k]->reg, sizeof(f.glob_name[0]));
-        }
-    }
+    fn_holders(&f);
 
     // 3. facts, and the guards they decide
     if (run_dataflow(&f)) total += apply_guards(&f);
@@ -1867,4 +2001,767 @@ int lua_loop_var(AsmNode *head)
         total += loop_var_function(n);
     }
     return total;
+}
+
+// ============================================================================
+// lua-loop-version (-L lua, -O3) -- a second copy of a loop whose table checks the entry decides.
+//
+// v32lua checks before each "t[i]" that t is a table. When t is a frame word or a global word the loop never
+// writes, the check gives the same answer on every pass, but peephole-lua-checks can only drop it when the code
+// before the loop already showed t is a table, which it seldom does. This pass checks t once, before the loop, and
+// runs a copy of the loop when it is a table:
+//
+//          (init)                               (init)
+//     start:                                    MOV Rk, [BP-1]   ; t           (one block per word, same Rk)
+//        ...                                    MOV R0, Rk
+//        MOV R2, [BP-1]                         AND R0, BOXED_DATA
+//        MOV R0, R2                             IEQ R0, BOXED_TABLE
+//        AND R0, BOXED_DATA          ->         JF  R0, start                 ; not a table: the loop as it was
+//        IEQ R0, BOXED_TABLE                __v32opt_tvN_start:               ; the copy, every label renamed
+//        JF  R0, slow                           ... (its checks of t are dropped by peephole-lua-checks)
+//        ...                                    JMP __v32opt_tvN_start
+//        JMP start                          start:
+//                                               ... (unchanged)
+//                                               JMP start
+//
+// A global word can change in the loop through a CALL that may store globals (the slow path of t[i] runs a
+// metatable's __index), or through a volatile access; a word of either kind through a store in the loop. The copy
+// leaves for the same point of the original at each such straight run of code (a JMP to a new label there), so on
+// every path through the copy the word keeps the value checked at its entry. The original keeps its checks.
+//
+// Refused: a loop that is not the innermost one around the check, more than 300 instructions, any jump into it
+// from outside or a label of it whose address is taken, a computed jump, a directive inside, the start label not
+// reached by falling into it, the word changed in the loop's first straight run, no free register for Rk and R0 at
+// the start. A loop is copied once; neither copy has 'var=' any more (lua-loop-var leaves both alone).
+// One trigger slot per loop.
+// ============================================================================
+#include "loops.h"
+
+#define TV_MAX_NODES  300
+#define TV_MAX_BOUNDS 8
+#define TV_MAX_WORDS  4
+#define TV_PER_FN     16
+
+typedef struct { char orig[128]; char copy[160]; } Twin;
+static Twin *g_twin;
+static int   g_ntwin, g_twin_cap;
+static int   g_tv_seq;
+
+static const Twin *twin_find(const char *orig) {
+    for (int i = 0; i < g_ntwin; i++) if (strcmp(g_twin[i].orig, orig) == 0) return &g_twin[i];
+    return NULL;
+}
+
+static bool twin_known(const char *name) {
+    if (strncmp(name, "__v32opt_tv", 11) == 0) return true;
+    for (int i = 0; i < g_ntwin; i++)
+        if (strcmp(g_twin[i].orig, name) == 0 || strcmp(g_twin[i].copy, name) == 0) return true;
+    return false;
+}
+
+// add_loop: the index range of the copy of loop `lbl` (its start label .. si - 1), and the check's branch to `lbl`
+// right before it; -1 when the loop was not copied (or the layout changed since)
+static void twin_range(const Fn *f, int si, const char *lbl, int *lo) {
+    *lo = -1;
+    const Twin *tw = twin_find(lbl);
+    if (!tw) return;
+    int ci = find_label_idx(f, tw->copy);
+    if (ci < 1 || ci >= si) return;
+    // between the copy's start and si: nothing but the copy (its labels all carry the prefix)
+    char pre[48];
+    size_t pl = strcspn(tw->copy + 11, "_");
+    snprintf(pre, sizeof(pre), "%.*s", (int)(11 + pl + 1), tw->copy);
+    for (int i = ci; i < si; i++) {
+        if (f->nodes[i]->type != OP_LABEL) continue;
+        char nm[160];
+        get_label_name(f->nodes[i], nm, sizeof(nm));
+        if (strncmp(nm, pre, strlen(pre)) != 0) return;
+    }
+    *lo = ci;
+    const AsmNode *ck = f->nodes[ci - 1];                  // the check: JF R0, lbl
+    if ((ck->type == OP_JT || ck->type == OP_JF) && ck->has_src && name_eq(branch_label(ck), lbl)) *lo = ci - 1;
+}
+
+static void twin_add(const char *orig, const char *copy) {
+    if (g_ntwin == g_twin_cap) {
+        int nc = g_twin_cap ? g_twin_cap * 2 : 16;
+        Twin *p = realloc(g_twin, (size_t)nc * sizeof(Twin));
+        if (!p) return;
+        g_twin = p; g_twin_cap = nc;
+    }
+    safe_str_copy(g_twin[g_ntwin].orig, orig, sizeof(g_twin[0].orig));
+    safe_str_copy(g_twin[g_ntwin].copy, copy, sizeof(g_twin[0].copy));
+    g_ntwin++;
+}
+
+static void fn_free(Fn *f) {
+    free(f->nodes); free(f->in); free(f->seen); free(f->nchg); free(f->guard);
+    memset(f, 0, sizeof(*f));
+}
+
+// the nodes, loops, holders and dataflow of one function (no change to the code)
+static bool fn_build(AsmNode *entry, Fn *f) {
+    memset(f, 0, sizeof(*f));
+    AsmNode *last = promote_function_last(entry);
+    int n = 0;
+    for (AsmNode *x = entry->next; x; x = x->next) { if (x->type != OP_OTHER) n++; if (x == last) break; }
+    if (n < 8 || n > MAX_FN_NODES) return false;
+    f->nodes = malloc((size_t)n * sizeof(AsmNode *));
+    f->in    = malloc((size_t)n * sizeof(State));
+    f->seen  = malloc((size_t)n * sizeof(bool));
+    f->nchg  = malloc((size_t)n * sizeof(int));
+    f->guard = malloc((size_t)n * sizeof(Guard));
+    if (!f->nodes || !f->in || !f->seen || !f->nchg || !f->guard) { fn_free(f); return false; }
+    for (AsmNode *x = entry->next; x; x = x->next) { if (x->type != OP_OTHER) f->nodes[f->n++] = x; if (x == last) break; }
+    f->frame_ok = promote_function_complete(entry) && promote_frame_unaliased(entry->next);
+    if (f->frame_ok)
+        for (int i = 0; i < f->n; i++)
+            if (f->nodes[i]->type == OP_LABEL && (f->nodes[i]->hints & NH_LOOP_FACTS)) add_loop(f, i);
+    fn_holders(f);
+    if (!run_dataflow(f)) { fn_free(f); return false; }
+    return true;
+}
+
+static bool is_branch(const AsmNode *x) { return x->type == OP_JMP || x->type == OP_JT || x->type == OP_JF; }
+
+// the operand text of holder h ("[BP-3]", "[var_x]")
+static void holder_text(const Fn *f, int h, char *buf, size_t sz) {
+    if (h >= H_GLOB(0)) { snprintf(buf, sz, "[%s]", f->glob_name[h - H_GLOB(0)]); return; }
+    int off = f->slot_off[h - H_SLOT(0)];
+    snprintf(buf, sz, "[BP%s%d]", off < 0 ? "-" : "+", off < 0 ? -off : off);
+}
+
+// Does node x change holder h (or may it)?
+static bool tv_kills(const Fn *f, const AsmNode *x, int h) {
+    if (h >= H_GLOB(0)) {
+        bool weak = f->glob_weak[h - H_GLOB(0)];
+        if (x->type == OP_CALL && (!call_keeps_globals(x) || (weak && !call_keeps_weak(x)))) return true;
+        if (node_is_volatile(x)) return true;
+        if (weak && stores_through_reg(x)) return true;
+        if (weak && x->has_dst && is_named_word(&x->dst_op) && x->type != OP_PUSH && !is_branch(x) &&
+            x->type != OP_CALL && named_store_reach(&x->dst_op) == 1) return true;     // a %define at its address
+    }
+    if (x->has_dst && x->dst_op.mode == MODE_INDIRECT && x->type != OP_PUSH && !is_branch(x) &&
+        holder_of(f, &x->dst_op) == h) return true;
+    return false;
+}
+
+// the first node of the straight run of code k is in (after the last label or branch before it, inside (t, k])
+static int tv_run_start(const Fn *f, int t, int k) {
+    int j = k;
+    while (j - 1 > t) {
+        const AsmNode *p = f->nodes[j - 1];
+        if (p->type == OP_LABEL || is_branch(p) || p->type == OP_RET || p->type == OP_HLT) break;
+        j--;
+    }
+    return j;
+}
+
+// The tracked word the register r holds at node i, loaded in the same straight run of code (inside (t, i)):
+// "MOV r, [word]", maybe through register copies. -1: none.
+static int tv_word_of(const Fn *f, int t, int i, int r) {
+    for (int k = i - 1; k > t; k--) {
+        const AsmNode *x = f->nodes[k];
+        if (x->type == OP_LABEL || is_branch(x) || x->type == OP_CALL || x->type == OP_RET || x->type == OP_HLT) return -1;
+        if (!x->has_dst || x->dst_op.mode != MODE_REG || reg_of(&x->dst_op) != r) {
+            if (x->has_dst && x->dst_op.mode == MODE_REG && get_reg_index(x->dst_op.reg) == r) return -1;
+            continue;
+        }
+        if (x->type != OP_MOV || !x->has_src) return -1;
+        int h = holder_of(f, &x->src_op);
+        if (h >= NREG) {
+            // and the word is not stored between the load and i
+            for (int m = k + 1; m < i; m++) if (tv_kills(f, f->nodes[m], h)) return -1;
+            return h;
+        }
+        if (h < 0 || h == r) return -1;
+        r = h;                                          // a copy: follow the source register
+    }
+    return -1;
+}
+
+// one loop of the function: 1 when it was copied
+static int tv_no(int why, const Fn *f, int gb) {
+    static int dbg = -1;
+    if (dbg < 0) dbg = getenv("V32OPT_LOOPVERSION_DEBUG") != NULL;
+    if (dbg) {
+        int l = gb;
+        while (l > 0 && f->nodes[l]->type != OP_LABEL) l--;
+        char nm[128];
+        get_label_name(f->nodes[l], nm, sizeof(nm));
+        fprintf(stderr, "lua-loop-version: check after %s (%s) refused (%d)\n", nm, f->nodes[gb]->raw, why);
+    }
+    return 0;
+}
+
+// Does an operand of x name label 'nm' (a jump target, or its address taken)?
+static bool tv_names(const AsmNode *x, const char *nm) {
+    char b[160];
+    if (x->has_dst) { safe_str_copy(b, x->dst_op.raw, sizeof(b)); if (strcmp(trim(b), nm) == 0) return true; }
+    if (x->has_src) { safe_str_copy(b, x->src_op.raw, sizeof(b)); if (strcmp(trim(b), nm) == 0) return true; }
+    return false;
+}
+
+// The copy [first, last] lost its runs that may change a word (each is a jump to the original now): what is left of
+// them is dead code, and its labels would read as entries with nothing known (so they would undo the copy's checks).
+// Jumps to "L: JMP X" go to X; then the labels nothing names go, and the code no one reaches after a jump.
+static void tv_prune(AsmNode *first, AsmNode *last, const char *keep) {
+    bool changed = true;
+    for (int round = 0; changed && round < 64; round++) {
+        changed = false;
+        // threading: a jump to a label that is followed by "JMP X" goes to X
+        for (AsmNode *x = first; x; x = x->next) {
+            if (x->type == OP_JMP || x->type == OP_JT || x->type == OP_JF) {
+                Operand *op = (x->type == OP_JMP) ? &x->dst_op : &x->src_op;
+                bool has = (x->type == OP_JMP) ? x->has_dst : x->has_src;
+                if (has && op->mode == MODE_IMMEDIATE) {
+                    char tb[160];
+                    safe_str_copy(tb, op->raw, sizeof(tb));
+                    const char *tn = trim(tb);
+                    for (AsmNode *l = first; l; l = l->next) {
+                        if (l->type == OP_LABEL) {
+                            char ln[160];
+                            get_label_name(l, ln, sizeof(ln));
+                            if (strcmp(ln, tn) == 0) {
+                                AsmNode *j = l->next;
+                                while (j && j != last->next && j->type == OP_OTHER && !is_directive_node(j)) j = j->next;
+                                if (j && j != last->next && j != x && j->type == OP_JMP && j->has_dst &&
+                                    j->dst_op.mode == MODE_IMMEDIATE) {
+                                    char nb[160], raw[220];
+                                    safe_str_copy(nb, j->dst_op.raw, sizeof(nb));
+                                    const char *nt = trim(nb);
+                                    if (strcmp(nt, tn) != 0) {
+                                        if (x->type == OP_JMP) snprintf(raw, sizeof(raw), "    JMP %s", nt);
+                                        else snprintf(raw, sizeof(raw), "    %s %s, %s", x->type == OP_JT ? "JT" : "JF",
+                                                      x->dst_op.reg, nt);
+                                        AsmNode *nn = (x->type == OP_JMP)
+                                            ? create_node(raw, OP_JMP, "JMP", nt, NULL)
+                                            : create_node(raw, x->type, x->type == OP_JT ? "JT" : "JF", x->dst_op.reg, nt);
+                                        nn->prev = x->prev; nn->next = x->next;
+                                        if (x->prev) x->prev->next = nn;
+                                        if (x->next) x->next->prev = nn;
+                                        if (first == x) first = nn;
+                                        if (last == x) last = nn;
+                                        free(x->raw); free(x);
+                                        x = nn;
+                                        changed = true;
+                                    }
+                                }
+                                break;
+                            }
+                        }
+                        if (l == last) break;
+                    }
+                }
+            }
+            if (x == last) break;
+        }
+        // labels nothing in the copy names (its own first label stays: the code before falls into it)
+        for (AsmNode *l = first; l; ) {
+            AsmNode *nx = l->next;
+            bool end = (l == last);
+            if (l->type == OP_LABEL) {
+                char ln[160];
+                get_label_name(l, ln, sizeof(ln));
+                bool named = strcmp(ln, keep) == 0;
+                for (AsmNode *x = first; x && !named; x = x->next) {
+                    if (x != l && tv_names(x, ln)) named = true;
+                    if (x == last) break;
+                }
+                if (!named) {
+                    if (l == first) first = nx;
+                    if (l == last) last = l->prev;
+                    remove_node(l);
+                    changed = true;
+                }
+            }
+            if (end) break;
+            l = nx;
+        }
+        // the code after a jump, up to the next label: no one reaches it
+        for (AsmNode *x = first; x; x = x->next) {
+            if ((x->type == OP_JMP || x->type == OP_RET || x->type == OP_HLT) && x != last) {
+                while (x->next && x != last && x->next->type != OP_LABEL && !is_directive_node(x->next)) {
+                    AsmNode *d = x->next;
+                    if (d == last) last = x;
+                    remove_node(d);
+                    changed = true;
+                }
+            }
+            if (x == last) break;
+        }
+    }
+}
+
+// --- bounds tests in a counted loop's copy -------------------------------------------------------------------------
+// v32lua's inline t[i] with i the loop counter (lua-loop-var reads the counter word itself):
+//     MOV Ri, Rc ; MOV Rp, Rw ; AND Rp, BOXED_PAYLOAD ; ISUB Ri, K
+//     MOV R0, [Rp] ; AND R0, TABLE_ARRAYSIZE ; ISUB R0, 1 ; ISUB R0, Ri ; OR R0, Ri ; ILT R0, 0 ; JT R0, slow
+//     MOV R0, ...
+// with Rc = [BP+counter] and Rw = a word the copy checks. In the copy the counter runs from its value at the start to
+// the limit (a positive step: the compiler's promise, ';@loop'), and the table keeps its array (nothing in the copy
+// can resize it: a call that may, or a store through a register, is a run the copy leaves at). So one test before
+// the copy, start - K >= 0 and limit - K < capacity, makes the seven nodes from "MOV R0, [Rp]" to the JT dead in it.
+typedef struct { int at; int word; long long k; } TvBounds;     // at: the "MOV R0, [Rp]" node
+
+static bool tv_is(const AsmNode *x, OpType t, int dst, int src) {
+    if (x->type != t || !x->has_dst || x->dst_op.mode != MODE_REG || reg_of(&x->dst_op) != dst) return false;
+    if (src == -2) return true;
+    return x->has_src && x->src_op.mode == MODE_REG && reg_of(&x->src_op) == src;
+}
+static bool tv_is_imm(const AsmNode *x, OpType t, int dst, const char *sym) {
+    return x->type == t && x->has_dst && x->dst_op.mode == MODE_REG && reg_of(&x->dst_op) == dst &&
+           x->has_src && sym_is(&x->src_op, sym);
+}
+
+// Does register r at node i hold the counter word [BP+ctr], loaded in the same straight run (inside (t, i))?
+static bool tv_holds_ctr(const Fn *f, int t, int i, int r, int ctr) {
+    for (int k = i - 1; k > t; k--) {
+        const AsmNode *x = f->nodes[k];
+        if (x->type == OP_LABEL || is_branch(x) || x->type == OP_CALL || x->type == OP_RET || x->type == OP_HLT) return false;
+        if (!x->has_dst || x->dst_op.mode != MODE_REG || reg_of(&x->dst_op) != r) continue;
+        int off;
+        if (x->type == OP_MOV && x->has_src && is_bp_slot(&x->src_op, &off) && off == ctr) {
+            for (int m = k + 1; m < i; m++) {                       // and the word is not written in between
+                const AsmNode *y = f->nodes[m];
+                int o2;
+                if (y->has_dst && is_bp_slot(&y->dst_op, &o2) && o2 == ctr && y->type != OP_PUSH) return false;
+            }
+            return true;
+        }
+        return false;
+    }
+    return false;
+}
+
+static int tv_bounds(const Fn *f, int t, int b, const int *words, int nw, const LoopFacts *lf,
+                     TvBounds *out, int max) {
+    if (!g_int || !lf || !lf->has_counter || !lf->has_limit || !lf->has_stepval || lf->stepval <= 0) return 0;
+    // the limit is not written in the loop (the counter only by its increment: the compiler's promise)
+    for (int i = t + 1; i <= b; i++) {
+        const AsmNode *x = f->nodes[i];
+        int off;
+        if (x->has_dst && x->type != OP_PUSH && is_bp_slot(&x->dst_op, &off) && off == lf->limit) return 0;
+    }
+    int n = 0;
+    for (int j = t + 1; j + 11 <= b && n < max; j++) {
+        const AsmNode *const *x = (const AsmNode *const *)&f->nodes[j];
+        if (x[0]->type != OP_MOV || !x[0]->has_dst || x[0]->dst_op.mode != MODE_REG || !x[0]->has_src ||
+            x[0]->src_op.mode != MODE_REG) continue;
+        int ri = reg_of(&x[0]->dst_op), rc = reg_of(&x[0]->src_op);
+        if (ri <= 0 || rc < 0 || ri == rc) continue;
+        if (x[1]->type != OP_MOV || !x[1]->has_dst || x[1]->dst_op.mode != MODE_REG || !x[1]->has_src ||
+            x[1]->src_op.mode != MODE_REG) continue;
+        int rp = reg_of(&x[1]->dst_op), rw = reg_of(&x[1]->src_op);
+        if (rp <= 0 || rw < 0 || rp == ri || rp == rc || rw == ri) continue;
+        long long k;
+        if (!tv_is_imm(x[2], OP_AND, rp, "BOXED_PAYLOAD")) continue;
+        if (!tv_is(x[3], OP_ISUB, ri, -2) || !x[3]->has_src || !imm_value(&x[3]->src_op, &k) || k < 0 || k > 65536) continue;
+        if (x[4]->type != OP_MOV || !x[4]->has_dst || x[4]->dst_op.mode != MODE_REG || reg_of(&x[4]->dst_op) != 0 ||
+            !x[4]->has_src || x[4]->src_op.mode != MODE_INDIRECT || get_reg_index(x[4]->src_op.reg) != rp ||
+            x[4]->src_op.offset != 0) continue;
+        if (!tv_is_imm(x[5], OP_AND, 0, "TABLE_ARRAYSIZE")) continue;
+        long long one;
+        if (!tv_is(x[6], OP_ISUB, 0, -2) || !x[6]->has_src || !imm_value(&x[6]->src_op, &one) || one != 1) continue;
+        if (!tv_is(x[7], OP_ISUB, 0, ri) || !tv_is(x[8], OP_OR, 0, ri)) continue;
+        long long zero;
+        if (!tv_is(x[9], OP_ILT, 0, -2) || !x[9]->has_src || !imm_value(&x[9]->src_op, &zero) || zero != 0) continue;
+        if (x[10]->type != OP_JT || !x[10]->has_dst || x[10]->dst_op.mode != MODE_REG || reg_of(&x[10]->dst_op) != 0) continue;
+        // R0 is dead after the JT: the next node writes it without reading it
+        const AsmNode *nx = x[11];
+        if (!nx->has_dst || nx->dst_op.mode != MODE_REG || reg_of(&nx->dst_op) != 0 || nx->type != OP_MOV ||
+            !nx->has_src || (nx->src_op.mode == MODE_REG && reg_of(&nx->src_op) == 0) ||
+            (nx->src_op.mode == MODE_INDIRECT && get_reg_index(nx->src_op.reg) == 0)) continue;
+        // the table check of the same t[i] right before (it tests Rw, writes only R0): look past it
+        int k0 = j;
+        if (k0 - 1 > t && f->guard[k0 - 1].kind == G_TABLE && !f->guard[k0 - 1].jt && f->guard[k0 - 1].rx == rw &&
+            f->guard[k0 - 1].rt == 0 && rc != 0)
+            k0 = f->guard[k0 - 1].first;
+        if (!tv_holds_ctr(f, t, k0, rc, lf->counter)) continue;
+        int h = tv_word_of(f, t, k0, rw);
+        int w = -1;
+        for (int q = 0; q < nw; q++) if (words[q] == h) w = q;
+        if (w < 0) continue;
+        out[n].at = j + 4; out[n].word = w; out[n].k = k;
+        n++;
+        j += 10;
+    }
+    return n;
+}
+
+static int tv_try(Fn *f, AsmNode *head, int gb) {
+    const Guard *g = &f->guard[gb];
+    // the innermost loop around the check: the shortest back edge b -> t with t < g->first, gb <= b
+    int t = -1, b = -1;
+    for (int i = gb; i < f->n; i++) {
+        const AsmNode *x = f->nodes[i];
+        if (!is_branch(x)) continue;
+        int lt = find_label_idx(f, branch_label(x));
+        if (lt < 0 || lt >= g->first) continue;
+        if (b < 0 || i - lt < b - t) { t = lt; b = i; }
+        if (i - g->first > TV_MAX_NODES) break;
+    }
+    if (t < 1 || b < 0 || b - t > TV_MAX_NODES || b + 1 >= f->n) return tv_no(1, f, gb);
+    char tname[128];
+    get_label_name(f->nodes[t], tname, sizeof(tname));
+    if (twin_known(tname)) return tv_no(2, f, gb);
+    const AsmNode *pre = f->nodes[t - 1];
+    if (pre->type == OP_JMP || pre->type == OP_RET || pre->type == OP_HLT) return tv_no(3, f, gb);     // entered by falling in
+
+    // no other loop inside, no computed jump, no BP write, no directive; nothing outside jumps in or takes an address
+    for (int i = t + 1; i <= b; i++) {
+        const AsmNode *x = f->nodes[i];
+        if (is_branch(x)) {
+            if (x->type == OP_JMP ? (x->has_dst && x->dst_op.mode != MODE_IMMEDIATE)
+                                  : (x->has_src && x->src_op.mode != MODE_IMMEDIATE)) return tv_no(4, f, gb);
+            int lt = find_label_idx(f, branch_label(x));
+            if (lt > t && lt <= i) return tv_no(5, f, gb);
+        }
+        if (x->has_dst && x->dst_op.mode == MODE_REG && str_case_eq(x->dst_op.reg, "BP")) return tv_no(6, f, gb);
+    }
+    for (AsmNode *x = f->nodes[t]; x && x != f->nodes[b]; x = x->next) {
+        if (x->type != OP_OTHER || !x->raw) continue;
+        const char *q = x->raw + strspn(x->raw, " \t\r\n");
+        if (*q && *q != ';') return tv_no(7, f, gb);
+    }
+    for (int i = 0; i < f->n; i++) {
+        const AsmNode *x = f->nodes[i];
+        if (x->type == OP_LABEL) continue;
+        int lt = -1;
+        if (is_branch(x)) {
+            if (i >= t && i <= b) continue;
+            lt = find_label_idx(f, branch_label(x));
+            if (lt >= t && lt <= b) return tv_no(8, f, gb);
+        } else if (x->type != OP_CALL && x->has_src && x->src_op.mode == MODE_IMMEDIATE) {
+            lt = find_label_idx(f, x->src_op.raw);
+            if (lt >= t && lt <= b) return tv_no(9, f, gb);
+        }
+    }
+
+    // the words: every unproven table check of the loop on a word it may keep
+    int words[TV_MAX_WORDS], nw = 0;
+    for (int i = t + 1; i <= b; i++) {
+        const Guard *q = &f->guard[i];
+        if (q->kind != G_TABLE || q->jt || !f->seen[q->first]) continue;
+        const State *st = &f->in[q->first];
+        if (hfacts(st, q->rx) & F_TABLE) continue;
+        int h = tv_word_of(f, t, q->first, q->rx);
+        if (h < 0) continue;
+        bool dup = false;
+        for (int k = 0; k < nw; k++) if (words[k] == h) dup = true;
+        if (!dup && nw < TV_MAX_WORDS) words[nw++] = h;
+    }
+    if (nw == 0) return tv_no(10, f, gb);
+
+    // the runs that may change a word: the copy leaves for the original there
+    int *runs = malloc((size_t)(b - t + 1) * sizeof(int));
+    if (!runs) return tv_no(11, f, gb);
+    int nr = 0;
+    bool hot_kill = false;                  // one of them is not a slow path
+    for (int i = t + 1; i <= b; i++) {
+        bool k = false;
+        for (int w = 0; w < nw && !k; w++) k = tv_kills(f, f->nodes[i], words[w]);
+        if (!k) continue;
+        // only a rarely taken block may leave the copy (a slow path): leaving it on a common path would run the
+        // copy for an iteration or so and pay the check each time the loop starts
+        if (!node_in_cold_block(f->nodes[i])) hot_kill = true;
+        int s = tv_run_start(f, t, i);
+        if (s == t + 1) { free(runs); return tv_no(12, f, gb); }          // the first run: no copy would be left
+        bool have = false;
+        for (int r = 0; r < nr; r++) if (runs[r] == s) have = true;
+        if (!have) runs[nr++] = s;
+    }
+    // Leaving the copy on a common path (not a slow path) runs it for an iteration or so, and pays the check each time
+    // the loop starts. That is worth it only when the copy saves a check on every iteration it runs: one of the
+    // checks comes before anything else in the loop can branch (after the loop's own exit test).
+    if (hot_kill) {
+        bool every = false;
+        for (int i = t + 1; i <= b && !every; i++) {
+            const AsmNode *x = f->nodes[i];
+            if (x->type == OP_OTHER && !is_directive_node(x)) continue;
+            if (x->type == OP_LABEL || x->type == OP_JMP || x->type == OP_RET || x->type == OP_HLT ||
+                is_directive_node(x)) break;
+            if (x->type == OP_CALL) {
+                bool k = false;
+                for (int w = 0; w < nw && !k; w++) k = tv_kills(f, x, words[w]);
+                if (k) break;
+                continue;
+            }
+            if (x->type != OP_JT && x->type != OP_JF) continue;
+            const Guard *q = &f->guard[i];
+            if (q->kind == G_TABLE && !q->jt && f->seen[q->first]) {
+                int h = tv_word_of(f, t, q->first, q->rx);
+                for (int w = 0; w < nw; w++) if (words[w] == h) every = true;
+                if (every) break;
+            }
+            int lt = find_label_idx(f, branch_label(x));
+            if (lt >= t && lt <= b) break;                 // a branch inside the loop: the rest is conditional
+        }
+        if (!every) { free(runs); return tv_no(13, f, gb); }
+    }
+    // the check in question must stay live in the copy (not between a run start and the next label)
+    for (int r = 0; r < nr; r++) {
+        int e = runs[r];
+        while (e <= b && f->nodes[e]->type != OP_LABEL) e++;
+        if (gb >= runs[r] && g->first < e) { free(runs); return tv_no(13, f, gb); }
+    }
+
+    // R0 and Rk free at the start
+    if (!reg_dead_from(f->nodes[t], "R0")) { free(runs); return tv_no(14, f, gb); }
+    int rk = -1;
+    for (int r = 1; r < NREG && rk < 0; r++) {
+        char rn[8];
+        snprintf(rn, sizeof(rn), "R%d", r);
+        if (reg_dead_from(f->nodes[t], rn)) rk = r;
+    }
+    if (rk < 0 || !trigger_allowed()) { free(runs); return tv_no(15, f, gb); }
+
+    // bounds tests the copy can do without (counted loops)
+    const LoopFacts *lfb = hints_loop_facts(f->nodes[t]);
+    LoopFacts lfc;
+    if (lfb) lfc = *lfb;
+    TvBounds bnd[TV_MAX_BOUNDS];
+    int nbnd = lfb ? tv_bounds(f, t, b, words, nw, &lfc, bnd, TV_MAX_BOUNDS) : 0;
+    {   // none inside a run the copy leaves at
+        int keep = 0;
+        for (int q = 0; q < nbnd; q++) {
+            bool in_run = false;
+            for (int r = 0; r < nr && !in_run; r++) {
+                int e = runs[r];
+                while (e <= b && f->nodes[e]->type != OP_LABEL) e++;
+                if (bnd[q].at + 6 >= runs[r] && bnd[q].at < e) in_run = true;
+            }
+            if (!in_run) bnd[keep++] = bnd[q];
+        }
+        nbnd = keep;
+    }
+
+    // ---- rewrite ----
+    int seq = ++g_tv_seq;
+    char pre_s[32];
+    snprintf(pre_s, sizeof(pre_s), "__v32opt_tv%d_", seq);
+    int nl = 1;
+    for (int i = t; i <= b; i++) if (f->nodes[i]->type == OP_LABEL) nl++;
+    LoopRename *rn = calloc((size_t)nl, sizeof(LoopRename));
+    AsmNode **cp = calloc((size_t)(b - t + 1), sizeof(AsmNode *));
+    if (!rn || !cp) { free(rn); free(cp); free(runs); return tv_no(16, f, gb); }
+    nl = 0;
+    for (int i = t; i <= b; i++) {
+        if (f->nodes[i]->type != OP_LABEL) continue;
+        get_label_name(f->nodes[i], rn[nl].from, sizeof(rn[nl].from));
+        snprintf(rn[nl].to, sizeof(rn[nl].to), "%s%s", pre_s, rn[nl].from);
+        nl++;
+    }
+    AsmNode *start = f->nodes[t];
+    hints_loop_drop_var(start);
+    char dbg[200];
+    snprintf(dbg, sizeof(dbg), "loop %s copied: its table checks are made once, before it", tname);
+    insert_debug_comment(start->prev, OPT_LUA_LOOP_VERSION, dbg);
+
+    // the check, one block per word
+    char rks[8], raw[256], wt[96];
+    snprintf(rks, sizeof(rks), "R%d", rk);
+    for (int w = 0; w < nw; w++) {
+        holder_text(f, words[w], wt, sizeof(wt));
+        snprintf(raw, sizeof(raw), "    MOV %s, %s", rks, wt);
+        loop_link_before(start, create_node(raw, OP_MOV, "MOV", rks, wt));
+        snprintf(raw, sizeof(raw), "    MOV R0, %s", rks);
+        loop_link_before(start, create_node(raw, OP_MOV, "MOV", "R0", rks));
+        loop_link_before(start, create_node("    AND R0, BOXED_DATA", OP_AND, "AND", "R0", "BOXED_DATA"));
+        loop_link_before(start, create_node("    IEQ R0, BOXED_TABLE", OP_IEQ, "IEQ", "R0", "BOXED_TABLE"));
+        snprintf(raw, sizeof(raw), "    JF R0, %s", tname);
+        loop_link_before(start, create_node(raw, OP_JF, "JF", "R0", tname));
+    }
+    // the bounds: start - K >= 0, limit - K < the array's capacity (after the table checks: the words are tables)
+    for (int q = 0; q < nbnd; q++) {
+        bool dup = false;
+        for (int p = 0; p < q; p++) if (bnd[p].word == bnd[q].word && bnd[p].k == bnd[q].k) dup = true;
+        if (dup) continue;
+        char ct[32], lt[32];
+        snprintf(ct, sizeof(ct), "[BP%s%d]", lfc.counter < 0 ? "-" : "+", lfc.counter < 0 ? -lfc.counter : lfc.counter);
+        snprintf(lt, sizeof(lt), "[BP%s%d]", lfc.limit < 0 ? "-" : "+", lfc.limit < 0 ? -lfc.limit : lfc.limit);
+        char ks[32];
+        snprintf(ks, sizeof(ks), "%lld", bnd[q].k);
+        snprintf(raw, sizeof(raw), "    MOV %s, %s", rks, ct);
+        loop_link_before(start, create_node(raw, OP_MOV, "MOV", rks, ct));
+        snprintf(raw, sizeof(raw), "    ILT %s, %s", rks, ks);
+        loop_link_before(start, create_node(raw, OP_ILT, "ILT", rks, ks));
+        snprintf(raw, sizeof(raw), "    JT %s, %s", rks, tname);
+        loop_link_before(start, create_node(raw, OP_JT, "JT", rks, tname));
+        holder_text(f, words[bnd[q].word], wt, sizeof(wt));
+        snprintf(raw, sizeof(raw), "    MOV %s, %s", rks, wt);
+        loop_link_before(start, create_node(raw, OP_MOV, "MOV", rks, wt));
+        snprintf(raw, sizeof(raw), "    AND %s, BOXED_PAYLOAD", rks);
+        loop_link_before(start, create_node(raw, OP_AND, "AND", rks, "BOXED_PAYLOAD"));
+        char ind[16];
+        snprintf(ind, sizeof(ind), "[%s]", rks);
+        snprintf(raw, sizeof(raw), "    MOV %s, %s", rks, ind);
+        loop_link_before(start, create_node(raw, OP_MOV, "MOV", rks, ind));
+        snprintf(raw, sizeof(raw), "    AND %s, TABLE_ARRAYSIZE", rks);
+        loop_link_before(start, create_node(raw, OP_AND, "AND", rks, "TABLE_ARRAYSIZE"));
+        snprintf(raw, sizeof(raw), "    MOV R0, %s", lt);
+        loop_link_before(start, create_node(raw, OP_MOV, "MOV", "R0", lt));
+        if (bnd[q].k) {
+            snprintf(raw, sizeof(raw), "    ISUB R0, %s", ks);
+            loop_link_before(start, create_node(raw, OP_ISUB, "ISUB", "R0", ks));
+        }
+        snprintf(raw, sizeof(raw), "    IGE R0, %s", rks);
+        loop_link_before(start, create_node(raw, OP_IGE, "IGE", "R0", rks));
+        snprintf(raw, sizeof(raw), "    JT R0, %s", tname);
+        loop_link_before(start, create_node(raw, OP_JT, "JT", "R0", tname));
+    }
+    if (nbnd) {
+        snprintf(dbg, sizeof(dbg), "loop %s copied: %d bounds test%s made once, before it", tname, nbnd, nbnd == 1 ? "" : "s");
+        insert_debug_comment(start->prev, OPT_LUA_LOOP_VERSION, dbg);
+    }
+    // the copy
+    for (int i = t; i <= b; i++) {
+        bool gone = false;
+        for (int q = 0; q < nbnd && !gone; q++) if (i >= bnd[q].at && i <= bnd[q].at + 6) gone = true;
+        if (gone) continue;                              // a bounds test made before the copy
+        AsmNode *c = loop_clone_renamed(f->nodes[i], rn, nl);
+        if (!c) continue;
+        if (f->nodes[i]->type == OP_LABEL) c->hints = f->nodes[i]->hints & ~NH_LOOP_FACTS;
+        loop_link_before(start, c);
+        cp[i - t] = c;
+    }
+    if (cp[0]) hints_loop_copy(start, cp[0]);
+    // its way out at the end: where the original falls out of its last instruction
+    // (a copy ending in its back-edge JMP needs none: it leaves only through its exit test)
+    if (f->nodes[b]->type != OP_JMP) {
+        AsmNode *nx = f->nodes[b + 1];
+        char xn[160];
+        if (nx->type == OP_LABEL) get_label_name(nx, xn, sizeof(xn));
+        else {
+            snprintf(xn, sizeof(xn), "%sexit", pre_s);
+            snprintf(raw, sizeof(raw), "%s:", xn);
+            AsmNode *lab = create_node(raw, OP_LABEL, NULL, NULL, NULL);
+            loop_link_before(f->nodes[b]->next ? f->nodes[b]->next : nx, lab);
+        }
+        snprintf(raw, sizeof(raw), "    JMP %s", xn);
+        loop_link_before(start, create_node(raw, OP_JMP, "JMP", xn, NULL));
+    }
+    // the runs that may change a word: a label in the original, a jump to it in the copy
+    for (int r = 0; r < nr; r++) {
+        int s = runs[r];
+        if (!cp[s - t]) continue;
+        char en[160];
+        snprintf(en, sizeof(en), "%se%d", pre_s, r + 1);
+        snprintf(raw, sizeof(raw), "%s:", en);
+        loop_link_before(f->nodes[s], create_node(raw, OP_LABEL, NULL, NULL, NULL));
+        snprintf(raw, sizeof(raw), "    JMP %s", en);
+        loop_link_before(cp[s - t], create_node(raw, OP_JMP, "JMP", en, NULL));
+    }
+    // what is left of those runs in the copy is dead
+    {
+        AsmNode *cfirst = NULL;
+        for (int i = 0; i <= b - t && !cfirst; i++) cfirst = cp[i];
+        if (cfirst && start->prev && start->prev != cfirst->prev) tv_prune(cfirst, start->prev, rn[0].to);
+    }
+    twin_add(tname, rn[0].to);
+    (void)head;
+    free(rn); free(cp); free(runs);
+    return 1;
+}
+
+static int version_function(AsmNode *head, AsmNode *entry) {
+    int done = 0;
+    for (int round = 0; round < TV_PER_FN; round++) {
+        Fn f;
+        if (!fn_build(entry, &f)) break;
+        int got = 0;
+        for (int b = 0; b < f.n && !got; b++) {
+            const Guard *g = &f.guard[b];
+            if (g->kind != G_TABLE || g->jt || !f.seen[g->first]) continue;
+            if (hfacts(&f.in[g->first], g->rx) & F_TABLE) continue;
+            got = tv_try(&f, head, b);
+        }
+        fn_free(&f);
+        if (!got) break;
+        done++;
+        liveness_end();                    // the labels changed
+        liveness_begin(head);
+    }
+    return done;
+}
+
+
+// The copies' own labels (only their copy names them) that nothing names any more, after a jump: they and the code
+// after them up to the next label are dead (a check the copy dropped left its slow path behind). Gone, so that no
+// later pass reads them as entries with nothing known.
+static int tv_sweep(AsmNode *head) {
+    int removed = 0;
+    for (int round = 0; round < 8; round++) {
+        int nref = 0, cap = 0;
+        char **ref = NULL;
+        for (AsmNode *x = head; x; x = x->next) {
+            if (x->type == OP_LABEL) continue;
+            for (int k = 0; k < 2; k++) {
+                const Operand *op = k ? &x->src_op : &x->dst_op;
+                if (!(k ? x->has_src : x->has_dst) || op->mode != MODE_IMMEDIATE) continue;
+                if (!strstr(op->raw, "v32opt_tv")) continue;
+                if (nref >= cap) {
+                    int nc = cap ? cap * 2 : 64;
+                    char **nr2 = realloc(ref, (size_t)nc * sizeof(char *));
+                    if (!nr2) { for (int i = 0; i < nref; i++) free(ref[i]); free(ref); return removed; }
+                    ref = nr2; cap = nc;
+                }
+                char b[160];
+                safe_str_copy(b, op->raw, sizeof(b));
+                ref[nref] = strdup(trim(b));
+                if (ref[nref]) nref++;
+            }
+        }
+        if (nref > 1) qsort(ref, (size_t)nref, sizeof(char *), cmp_str);
+        int got = 0;
+        for (AsmNode *x = head ? head->next : NULL; x; ) {
+            AsmNode *nx = x->next;
+            if (x->type == OP_LABEL) {
+                char ln[160];
+                get_label_name(x, ln, sizeof(ln));
+                const char *key = ln;
+                if (strncmp(ln, "__v32opt_tv", 11) == 0 &&
+                    !(nref && bsearch(&key, ref, (size_t)nref, sizeof(char *), cmp_str))) {
+                    const AsmNode *pv = x->prev;
+                    while (pv && pv->type == OP_OTHER && !is_directive_node(pv)) pv = pv->prev;
+                    if (pv && (pv->type == OP_JMP || pv->type == OP_RET || pv->type == OP_HLT)) {
+                        AsmNode *y = x->next;
+                        remove_node(x);
+                        while (y && y->type != OP_LABEL && !is_directive_node(y)) {
+                            AsmNode *yn = y->next;
+                            remove_node(y);
+                            y = yn;
+                        }
+                        nx = y;
+                        got++;
+                    }
+                }
+            }
+            x = nx;
+        }
+        for (int i = 0; i < nref; i++) free(ref[i]);
+        free(ref);
+        removed += got;
+        if (!got) break;
+    }
+    return removed;
+}
+
+int lua_loop_version(AsmNode *head)
+{
+    if (!is_lua_mode() || !head) return 0;
+    int swept = tv_sweep(head);
+    g_int = lua_int_numbers();
+    g_nowrap = g_int && config.opt_int_assume_no_tag_wrap;
+    globals_build(head);
+    liveness_begin(head);
+    promote_bounds_begin(head);
+    int total = 0;
+    for (AsmNode *n = head->next; n; n = n->next) {
+        if (!promote_function_entry(n)) continue;
+        total += version_function(head, n);
+    }
+    liveness_end();
+    globals_free();
+    return total + swept;
 }

@@ -400,7 +400,8 @@ que el análisis de vida de registros confíe en la convención del compilador: 
 función alcanzada solo mediante `__builtin_exec` mantiene vivos en su `RET` solo
 los registros de la ABI, lo que deja registros libres a las pasadas de promoción.
 Con `-O2` y superior hay dos pasadas propias del modo: `lua-loop-var` (abajo) y la
-extensión de `promote-loops` a través de llamadas (`-fno-promote-loops-calls`). El
+extensión de `promote-loops` a través de llamadas (`-fno-promote-loops-calls`); `-O3`
+añade `lua-loop-version` (abajo). El
 efecto medido está en [doc/lua-loops.md](doc/lua-loops.md).
 
 ### Ensamblador escrito a mano
@@ -466,8 +467,8 @@ v32opt <entrada.asm> [-o salida.asm] [opciones]
 | `-O0` | **Sin Optimización** | Desactiva todas las pasadas de optimización (por defecto). |
 | `-O1` | **Mirilla Local** | Activa las 17 optimizaciones locales (14 de mirilla sobre ventana, más la **escritura muerta de registro**, la **limpieza de copias** y el **valor absoluto**); `-L lua` añade `peephole-lua-checks`, 18 en total (con la salida de v32lua 20261120-dev o posterior elimina también la prueba muerta de memoria agotada tras `CALL __malloc` / `__malloc_owned`). |
 | `-O2` | **Análisis Global** | Activa todas las pasadas de `-O1` + **CSE**, **Eliminación de Código Muerto (DCE)**, **Plegado Global de Constantes**, **Eliminación del Puntero de Marco** y **Promoción de Memoria a Registros** (`promote-regs`, `promote-leaf`, `promote-loops`) y, con `-L lua`, **Lecturas de la Variable de Bucle** (`lua-loop-var`). |
-| `-O3` | **Agresivo** | Activa todas las pasadas de `-O2` + **Inserción de Funciones en Línea** + **Inversión de Bucles** + **Desenrollado de Bucles** (completo y parcial) + **Plegado del Índice** + **Reducción de Fuerza de Punteros** (`loop-strength`) + **Extracción de Código Invariante** (`loop-hoist`) + **Cargas Repetidas de Inmediatos** (`peephole-repeat-imm`). |
-| `-Os` | **Ahorro de Espacio** | `-O3` sin las pasadas de bucle (que duplican código o gastan un registro) y sin `peephole-repeat-imm` (que solo limpia tras ellas); marcador de posición para un nivel dedicado al tamaño. |
+| `-O3` | **Agresivo** | Activa todas las pasadas de `-O2` + **Inserción de Funciones en Línea** + **Inversión de Bucles** + **Desenrollado de Bucles** (completo y parcial) + **Plegado del Índice** + **Reducción de Fuerza de Punteros** (`loop-strength`) + **Extracción de Código Invariante** (`loop-hoist`) + **Cargas Repetidas de Inmediatos** (`peephole-repeat-imm`) y, con `-L lua`, **Copias de Bucles sobre Tablas Globales** (`lua-loop-version`). |
+| `-Os` | **Ahorro de Espacio** | `-O3` sin las pasadas de bucle (que duplican código o gastan un registro), sin `lua-loop-version` (que copia bucles) y sin `peephole-repeat-imm` (que solo limpia tras ellas); marcador de posición para un nivel dedicado al tamaño. |
 | `-o <archivo>` | **Archivo de Salida** | Dónde escribir el ensamblador optimizado (por defecto: `<entrada>Opt.asm`). |
 | `-v`, `--verbose` | **Modo Detallado** | Muestra estadísticas detalladas de las pasadas y el número de optimizaciones de cada iteración. |
 | `-t` | **Modo de Pruebas** | Imprime un resumen `pasada:recuento` legible por máquina (más una línea `total:N`). |
@@ -1473,6 +1474,42 @@ La salida de un v32lua anterior a 20261214-dev no lleva `num=int`; sus defines
 (`BOXED_TESTMASK 0xFF000000`, `NAN_VALUE 0x7F000000`) la delatan, y `v32opt` la
 trata como salida entera con un aviso. Con `num=int`, `lua-loop-var` también
 acepta pruebas de salida enteras (`IGT`, `ILT`, `IGE`, `ILE`).
+
+### Copias de Bucles sobre Tablas Globales (`lua-loop-version`)
+
+`-L lua`, `-O3` (`-flua-loop-version` / `-fno-lua-loop-version`; desactivada en `-Os`).
+v32lua comprueba una tabla en cada índice (`t[i]`), y una tabla global se vuelve a
+cargar y comprobar en cada vuelta del bucle, porque una llamada o un almacenamiento
+podrían haber cambiado la global. Cuando un bucle lee así tablas globales, la pasada
+lo copia:
+
+```vircon32
+; delante del bucle, una vez
+    MOV R1, [var_g] / AND R1, BOXED_DATA / IEQ R1, BOXED_TABLE / JF R1, orig  ; g contiene una tabla
+    ; --int, bucle contado con índice i - 1: inicio >= 1 y límite - 1 < capacidad del array de g
+    MOV R1, [BP-c] / ILT R1, 1 / JT R1, orig
+    MOV R1, [var_g] / AND R1, BOXED_PAYLOAD / MOV R1, [R1] / AND R1, TABLE_ARRAYSIZE
+    MOV R0, [BP-l] / ISUB R0, 1 / IGE R0, R1 / JT R0, orig
+copy:  ... el bucle, sin las comprobaciones de tabla de g (ni su prueba de límites) ...
+orig:  ... el bucle tal como era ...
+```
+
+La copia corre cuando las pruebas pasan, y el bucle original en otro caso. Donde el
+bucle puede cambiar una de las palabras (un almacenamiento en ella, una llamada que
+puede escribir globales), la copia salta al bucle original en ese punto, y desde ahí
+las comprobaciones se hacen de nuevo. La pasada rechaza un bucle donde eso podría
+ocurrir en su camino común antes de ahorrar una comprobación, y una palabra cuya
+dirección toma el programa. Una global cuya dirección solo aparece como número (un
+`%define` en su dirección) se pierde con cualquier almacenamiento a través de un
+registro o de ese nombre. La prueba de límites solo se mueve para un índice que es el
+contador menos una constante, con `counter=`, `limit=` y un `stepval=` positivo en la
+línea `;@loop` y sin almacenamientos en la palabra del límite dentro del bucle; la
+capacidad del array de v32lua solo crece. `loop-invert` también invierte las copias.
+
+Medido en `-O3` frente a `-O3 -fno-lua-loop-version`, con el mismo estado de juego:
+ARCAVITA (`--int`, sesión de 4400 fotogramas) de 22,76% a 21,75% de CPU (-4,4% de
+ciclos), colonia grande de 34,12% a 31,94%; Breakout, 3000 fotogramas, -3,6% de ciclos
+en `--int` y -3,8% en float. El código crece alrededor de un 2-3%.
 
 ### Ajuste de las pasadas de bucles
 

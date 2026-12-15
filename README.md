@@ -379,7 +379,7 @@ liveness analysis trust the compiler's convention: a function reached only
 through `__builtin_exec` keeps just the ABI registers live at its `RET`, which is
 what leaves registers free for the promote passes. At `-O2` and up two passes are
 specific to it: `lua-loop-var` (below) and the extension of `promote-loops` across
-calls (`-fno-promote-loops-calls`). The measured effect of the Lua work is in
+calls (`-fno-promote-loops-calls`); `-O3` adds `lua-loop-version` (below). The measured effect of the Lua work is in
 [doc/lua-loops.md](doc/lua-loops.md).
 
 ### Compiler hints (`;@` comments)
@@ -454,8 +454,8 @@ v32opt <input.asm> [-o output.asm] [options]
 | `-O0` | **No Optimization** | Disables all optimization passes (default). |
 | `-O1` | **Local Peephole** | Enables all 17 local peephole optimizations (14 window passes, plus the liveness-driven **dead register write**, **copy cleanup** and **absolute value**); `-L lua` adds `peephole-lua-checks`, 18 in all (with v32lua 20261120-dev or later output it also drops the dead out-of-memory test after `CALL __malloc` / `__malloc_owned`). |
 | `-O2` | **Global Analysis** | Enables all `-O1` passes + **CSE**, **Dead Code Elimination (DCE)**, **Global Constant Folding**, **Frame Pointer Elimination** & **Memory-to-Register Promotion** (`promote-regs`, `promote-leaf`, `promote-loops`), and with `-L lua` **Loop Variable Reads** (`lua-loop-var`). |
-| `-O3` | **Aggressive** | Enables all `-O2` passes + **Function Inlining** + **Loop Inversion** + **Loop Unrolling** (full and partial) + **Loop Index Folding** + **Pointer Strength Reduction** (`loop-strength`) + **Loop-Invariant Code Motion** (`loop-hoist`) + **Repeated Immediates** (`peephole-repeat-imm`). |
-| `-Os` | **Space Saving** | `-O3` without the loop passes (which duplicate code, or spend a register) and without `peephole-repeat-imm` (which only cleans up after them); a placeholder for a dedicated size-focused tier. |
+| `-O3` | **Aggressive** | Enables all `-O2` passes + **Function Inlining** + **Loop Inversion** + **Loop Unrolling** (full and partial) + **Loop Index Folding** + **Pointer Strength Reduction** (`loop-strength`) + **Loop-Invariant Code Motion** (`loop-hoist`) + **Repeated Immediates** (`peephole-repeat-imm`), and with `-L lua` **Loop Copies for Global Tables** (`lua-loop-version`). |
+| `-Os` | **Space Saving** | `-O3` without the loop passes (which duplicate code, or spend a register), `lua-loop-version` (which copies loops) and `peephole-repeat-imm` (which only cleans up after them); a placeholder for a dedicated size-focused tier. |
 | `-o <file>` | **Output File** | Where to write the optimized assembly (default: `<input>Opt.asm`). |
 | `-v`, `--verbose` | **Verbose Mode** | Displays detailed pass statistics and optimization counts per iteration. |
 | `-t` | **Testing Mode** | Prints a machine-readable `pass:count` summary (plus a `total:N` line). |
@@ -1476,6 +1476,41 @@ Output of a v32lua older than 20261214-dev has no `num=int`; its defines
 (`BOXED_TESTMASK 0xFF000000`, `NAN_VALUE 0x7F000000`) give it away, and
 `v32opt` treats it as integer output with one warning. With `num=int`,
 `lua-loop-var` also takes integer exit tests (`IGT`, `ILT`, `IGE`, `ILE`).
+
+### Loop Copies for Global Tables (`lua-loop-version`)
+
+`-L lua`, `-O3` (`-flua-loop-version` / `-fno-lua-loop-version`; off at `-Os`).
+v32lua checks a table on every index (`t[i]`), and a global table is loaded and
+checked again on every pass of a loop, because a call or a store could have
+changed the global. When a loop reads global tables this way, the pass copies it:
+
+```vircon32
+; in front of the loop, once
+    MOV R1, [var_g] / AND R1, BOXED_DATA / IEQ R1, BOXED_TABLE / JF R1, orig  ; g holds a table
+    ; --int, counted loop with index i - 1: start >= 1 and limit - 1 < g's array capacity
+    MOV R1, [BP-c] / ILT R1, 1 / JT R1, orig
+    MOV R1, [var_g] / AND R1, BOXED_PAYLOAD / MOV R1, [R1] / AND R1, TABLE_ARRAYSIZE
+    MOV R0, [BP-l] / ISUB R0, 1 / IGE R0, R1 / JT R0, orig
+copy:  ... the loop, without the table checks of g (and its bounds test) ...
+orig:  ... the loop as it was ...
+```
+
+The copy runs when the tests pass and the original loop otherwise. Where the loop
+may change one of the words (a store to it, a call that may store to globals),
+the copy jumps into the original loop at that point, so the checks are made
+again from there. The pass refuses a loop where that could happen on its common
+path before a check has been saved, and a word whose address the program takes.
+A global whose address appears only as a number (a `%define` at its address) is
+dropped by any store through a register or through that name. The bounds test
+moves only for an index that is the counter minus a constant, with `counter=`,
+`limit=` and a positive `stepval=` on the `;@loop` line and no store to the
+limit slot in the loop; v32lua's array capacity only grows. `loop-invert` also
+turns the copies (their exit test at the bottom).
+
+Measured at `-O3` against `-O3 -fno-lua-loop-version`, same game state: ARCAVITA
+(`--int`, 4400-frame session) 22.76% to 21.75% CPU (-4.4% cycles), big colony
+34.12% to 31.94%; Breakout, 3000 frames, -3.6% cycles in `--int` and -3.8% in
+float. The code grows by about 2-3%.
 
 ### Tuning the loop passes
 
