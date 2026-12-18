@@ -18,7 +18,10 @@ Three front ends, one harness:
 It needs the sibling projects, built, in the same parent directory as this
 one: `v32cc/src/v32cc`, `v32as/bin/v32as`, `v32sim/bin/v32sim` and, for Lua,
 `v32lua/bin/v32lua` (override with `V32CC`, `V32AS`, `V32SIM`, `V32LUA`;
-`V32OPT` selects the optimizer, default `bin/v32opt`). The stock compiler is
+`V32OPT` selects the optimizer, default `bin/v32opt`; `V32ASFLAGS` replaces
+the assembler's `--standard`, e.g. `V32ASFLAGS=` for programs that use
+v32as's `%macro`, and then a hand-written file's directory is searched for its
+`%include` files). The stock compiler is
 `compile` from `ComputerSoftware/DevelopmentTools` (`V32STOCK=...`). No BIOS
 or cartridge packer is needed: the harness wraps the VBIN in a minimal
 `.v32` itself and starts the simulator at the cartridge entry. C is compiled

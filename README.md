@@ -426,6 +426,17 @@ Use the default C mode. Things to know:
   never  deleted by  any  pass,  and integer  `%define`  values are  seen
   through unless `-fno-resolve-defines` is given.
 
+* **Macro calls are unknown code.** `v32opt` does not expand macros or
+  read `%include` files, so it cannot see what a line like `SYS3
+  SYS_NUMBER, 20, 0, R1` does. Every pass treats such a line like a call
+  to code it cannot see: it may read and write every register and memory,
+  and it is never changed. The body of a `%rep` block is the same, and a
+  `%macro` defined in the file is left as written. `-v` counts the macro
+  calls. To let the passes see inside, expand the file first (`v32as -E -P
+  --keep-locals`), as the generated build scripts do. (Before
+  `20261218-dev` a macro call was taken for a data line, and `-O2` could
+  delete the load that set up its argument.)
+
 ### Disassembled CARTs
 
 The Vircon32 `disassemble`  tool names jump and  call targets (`_label1`,

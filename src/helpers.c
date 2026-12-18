@@ -112,6 +112,9 @@ bool modifies_register(AsmNode *node, const char *reg_name)
 {
     if (!node || !reg_name) return false;
 
+    // A macro call is code v32opt cannot see: it may write any register (is_macro_call_node()).
+    if (is_macro_call_node(node)) return true;
+
     // BUG FIX: MOVS / SETS / CMPS change CR, SR and DR (R11, R12, R13) without naming them -- a pass
     // that asked whether "MOVS" writes R12 was told no, and peephole-movs then deleted a second
     // "MOV R12, 300" after it as a duplicate.
@@ -213,6 +216,11 @@ bool is_control_flow_boundary(AsmNode *node)
     // may be forwarded, merged or proven redundant across it, and none of the windowed
     // load/store passes may look through it (hints.h).
     if (node_is_volatile(node)) return true;
+    // A macro call is code v32opt cannot see (tools.c, is_macro_call_node()): it may read or write
+    // any register or memory word, so no forward scan may carry a fact past it. Before, it parsed
+    // as a data line and the scans stepped over it: peephole-dead-stores deleted "MOV R1, [SCORE]"
+    // before "SYS3 SYS_NUMBER, 20, 0, R1", and peephole-compiler-myopia a reload after a call.
+    if (is_macro_call_node(node)) return true;
     return false;
 }
 
@@ -249,6 +257,9 @@ bool is_dead_store_scan_boundary(AsmNode *node)
 bool is_register_read(AsmNode *node, const char *reg_name)
 {
     if (!node || !reg_name) return false;
+
+    // A macro call may read any register (is_macro_call_node()).
+    if (is_macro_call_node(node)) return true;
 
     // MOVS / SETS / CMPS read CR, SR and DR (R11..R13) without naming them (see modifies_register)
     if (node->type == OP_MOVS || node->type == OP_SETS || node->type == OP_CMPS) {

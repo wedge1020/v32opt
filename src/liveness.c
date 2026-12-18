@@ -423,6 +423,7 @@ static bool is_register_save(const AsmNode *push, const char *reg, const AsmNode
     long depth = mine;
     int steps = 0;
     for (const AsmNode *q = push->next; q && steps < 600; q = q->next, steps++) {
+        if (is_macro_call_node(q)) return false;        // may move SP or touch the saved word
         if (q->type == OP_OTHER || q->type == OP_LABEL) continue;
         if (q->type == OP_PUSH) { depth++; continue; }
         if (q->type == OP_POP) {
@@ -704,6 +705,7 @@ static bool falls_into(const AsmNode *lab) {
 // the unknown code a computed JMP goes to (it runs on the same stack: a Lua trampoline jumps to the function).
 static int node_reach(const AsmNode *n) {
     int reach = 0;
+    if (is_macro_call_node(n)) return LV_REACH_ALL;      // a macro call may read any stack word
     if (n->type == OP_OTHER || n->type == OP_LABEL) return 0;
     if (n->type == OP_JMP) {
         const char *t = branch_target(n);
@@ -997,6 +999,12 @@ static void compute_outputs(AsmNode *head) {
     int ns = 0;
     const AsmNode *cover[11] = { 0 };                   // cover[r]: the POP that ends the save of Rr we are in
     for (AsmNode *n = head; n; n = n->next) {
+        if (is_macro_call_node(n)) {                    // a macro call may write any register
+            int c = n->lv_fn - 1;
+            if (c < 0) continue;
+            for (int r = 1; r <= 10; r++) if (!cover[r]) written[c] |= (unsigned short)(1u << r);
+            continue;
+        }
         if (n->type == OP_OTHER || n->type == OP_LABEL) continue;
         int c = n->lv_fn - 1;
         unsigned short covered = 0;

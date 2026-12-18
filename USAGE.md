@@ -333,6 +333,20 @@ leaves the optimizer out. Build both versions into separate cartridges (`rom.xml
 input may be hand-written assembly (the big wins come from compiler-shaped code:
 frames, loops).
 
+**Hand-written assembly with macros?** `v32opt` does not expand macros or read
+`%include` files. A line that calls a macro (`SYS3 SYS_NUMBER, 20, 0, R1`) is
+treated as code it cannot see, which may use and change every register, so the
+code around it is kept as it is (`-v` counts these lines). For the best result,
+expand the file first and optimize that:
+
+```bash
+v32as -E -P --keep-locals game.asm > gamePre.asm
+v32opt gamePre.asm -O2 -o gameOpt.asm
+```
+
+Before `20261218-dev`, `v32opt` took a macro call for a line of data, and `-O2`
+could delete the load that set up the macro's argument register.
+
 **`.local` labels (`v32cc`'s default syntax)?** `v32cc` writes labels like `.return:`
 in every function; `v32as` reads `.x` as `<last global label>__x`. `v32opt` does the
 same when it reads the file: each local label gets its scope in its name

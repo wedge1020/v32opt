@@ -1,7 +1,7 @@
 .\" -*- coding: UTF-8 -*-
 .\" Traducción al español de man/v32opt.1. `make version` actualiza la
 .\" fecha y la versión de la línea .TH siguiente.
-.TH V32OPT 1 "diciembre de 2026" "v32opt 20261214-dev" "Órdenes de usuario"
+.TH V32OPT 1 "diciembre de 2026" "v32opt 20261218-dev" "Órdenes de usuario"
 .SH NOMBRE
 v32opt \- optimiza código ensamblador de Vircon32
 .SH SINOPSIS
@@ -910,6 +910,20 @@ terminan en
 se tratan como cabeceras de bucle en promote-loops (juzgadas sobre la
 .B __function_
 en que están).
+.B v32opt
+no expande macros ni lee los archivos
+.BR %include :
+una línea que llama a una macro es código desconocido, que puede leer y
+escribir cualquier registro y la memoria, y ninguna pasada la cambia; el
+cuerpo de un bloque
+.B %rep
+es igual, y una
+.B %macro
+definida en el archivo se deja tal como está escrita. Expande antes el
+archivo (\fBv32as \-E \-P \-\-keep\-locals\fP) para que las pasadas vean
+su interior;
+.B \-v
+cuenta las llamadas a macros.
 .TP
 .B CARTs desensamblados
 .B disassemble

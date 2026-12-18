@@ -271,6 +271,15 @@ int main(int argc, char **argv) {
         if (config.verbose)
             printf("Resolved %d operand(s) to numeric %%define values.\n", resolved);
     }
+    // Macro calls (and %rep bodies): code v32opt cannot see into, so the
+    // passes treat each as reading and writing every register and memory.
+    if (config.verbose) {
+        char first[64];
+        int calls = count_macro_calls(program_ast, first, sizeof first);
+        if (calls > 0)
+            printf("%d macro call line(s) treated as unknown code (first: \"%s\"); "
+                   "expanding them first (v32as -E -P) lets v32opt optimize around them.\n", calls, first);
+    }
 
     int passes = 0;
     int total_opts = 0;

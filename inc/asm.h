@@ -105,6 +105,24 @@ typedef struct {
     float float_value;
 } Operand;
 
+// ---------------------------------------------------------------------------
+// Lines v32opt cannot see into (AsmNode.pp_kind, set by the parser). v32opt
+// reads one file and has no preprocessor: a macro's body usually sits in an
+// %include'd file it never opens, so the line that invokes it ("SYS3 SYS_TEXT,
+// 270, 120, R2") is all it has. Such a line, a %rep block's body and any other
+// line that is not an instruction, a label, a comment or a known directive is
+// PPK_UNKNOWN_CODE: code that may read and write every register and every
+// memory word, and call anything (is_macro_call_node()). The lines of a
+// %macro ... %endmacro definition in the file itself are PPK_MACRO_DEF: text
+// for the preprocessor that emits nothing where it stands, never optimized as
+// code (is_preprocessor_node() is true for them).
+// ---------------------------------------------------------------------------
+typedef enum {
+    PPK_NONE = 0,
+    PPK_MACRO_DEF,               // inside %macro/%imacro ... %endmacro (the two lines included)
+    PPK_UNKNOWN_CODE             // a macro call, a %rep body line, an unknown mnemonic
+} PpKind;
+
 typedef struct AsmNode {
     OpType type;
     char *raw;                   // the line's text, heap-allocated to fit it
@@ -124,6 +142,8 @@ typedef struct AsmNode {
     bool debug_note;             // a "; [DEBUG <pass>] ..." comment that -d
                                  // inserted (not part of the input program)
     unsigned hints;              // NH_* flags from the compiler's ';@' hints (hints.h); copied by clone_node
+    unsigned char pp_kind;       // PPK_*: what the preprocessor makes of an OP_OTHER line (set by the parser,
+                                 // copied by clone_node; PPK_NONE for every node a pass makes)
     int  loc_file;               // source location from the ';@src' markers (srcmarks.h); copied by clone_node.
     int  loc_line;               //   loc_file: 0 = no marker yet, -1 = ';@src -' (no source), n > 0 = file number n
     int  loc_col;                //   (1-based index into the file-name table); loc_col 0 = no column
@@ -145,6 +165,9 @@ void     node_set_rawf (AsmNode *, const char *, ...)
 bool     is_directive_node      (const AsmNode *);
 bool     is_preprocessor_node   (const AsmNode *);
 bool     is_data_directive_node (const AsmNode *);
+bool     is_macro_call_node     (const AsmNode *);   // PPK_UNKNOWN_CODE: a macro call (or %rep body / unknown line)
+bool     range_has_macro_call   (const AsmNode *from, const AsmNode *to);   // [from, to], to == NULL: to the end
+int      count_macro_calls      (const AsmNode *head, char *first, size_t first_sz);
 
 // %define symbol table (defines.c)
 int      defines_build           (AsmNode *head);

@@ -447,6 +447,19 @@ Utilisez le mode C par défaut. À savoir :
   valeurs entières des `%define` sont vues à travers le symbole, sauf si
   `-fno-resolve-defines` est indiqué.
 
+* **Les appels de macros sont du code inconnu.** `v32opt` ne développe pas
+  les macros et ne lit pas les fichiers `%include` : il ne peut donc pas
+  voir ce que fait une ligne comme `SYS3 SYS_NUMBER, 20, 0, R1`. Toutes les
+  passes la traitent comme un appel à du code invisible : elle peut lire et
+  écrire n'importe quel registre et la mémoire, et elle n'est jamais
+  modifiée. Le corps d'un bloc `%rep` est traité de même, et une `%macro`
+  définie dans le fichier est laissée telle qu'écrite. `-v` compte les
+  appels de macros. Pour que les passes voient l'intérieur, développez
+  d'abord le fichier (`v32as -E -P --keep-locals`), comme le font les
+  scripts de construction générés. (Avant `20261218-dev`, un appel de macro
+  était pris pour une ligne de données, et `-O2` pouvait supprimer le
+  chargement qui préparait son argument.)
+
 ### CARTs désassemblées
 
 L'outil `disassemble` de Vircon32 nomme les cibles des sauts et des

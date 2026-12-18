@@ -1336,7 +1336,9 @@ static bool callee_keeps_reg(const AsmNode *call, int reg) {
 }
 
 // Is `n` a CALL that ends a CALL-free stretch? (A cold one does not.)
+// A macro call is one too: it may call anything, and change any register.
 static bool is_barrier_call(const AsmNode *n) {
+    if (is_macro_call_node(n)) return true;
     return n && str_case_eq(n->mnemonic, "CALL") && !is_cold_call(n);
 }
 

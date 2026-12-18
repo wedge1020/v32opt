@@ -547,17 +547,69 @@ bool is_directive_node(const AsmNode *node) {
 }
 
 // Preprocessor-only ("%define", "%include", ...): emits nothing into the
-// binary, so it is transparent to instruction adjacency.
+// binary, so it is transparent to instruction adjacency. So are the lines of
+// a %macro definition (PPK_MACRO_DEF): text for the preprocessor, not code.
 bool is_preprocessor_node(const AsmNode *node) {
     const char *p = directive_text(node);
-    return p && *p == '%';
+    return p && (*p == '%' || node->pp_kind == PPK_MACRO_DEF);
 }
 
 // Emits words into the binary (integer/float/string/pointer/datafile):
-// NOT transparent -- code on either side of it is not adjacent.
+// NOT transparent -- code on either side of it is not adjacent. A macro call
+// (PPK_UNKNOWN_CODE) is one of these too: it emits the macro's instructions,
+// which v32opt cannot see, so every adjacency pattern declines around it.
 bool is_data_directive_node(const AsmNode *node) {
     const char *p = directive_text(node);
-    return p && *p != '%';
+    return p && *p != '%' && node->pp_kind != PPK_MACRO_DEF;
+}
+
+// ===================================================================
+// MACRO CALLS (and other code v32opt cannot see)
+//
+// A line such as "SYS3 SYS_TEXT, 270, 120, R2" invokes a macro whose body
+// is usually in an %include'd file v32opt never reads. It used to parse as a
+// data directive, which says nothing about registers or memory: a forward
+// scan stepped over it, so peephole-dead-stores deleted "MOV R2, [MSG]" just
+// before it (R2 was rewritten later) and peephole-compiler-myopia deleted a
+// reload of a word the macro's own CALL had changed. Now such a line counts
+// as unknown code: it may read and write every register and every memory
+// word and call anything. is_control_flow_boundary() stops every forward
+// scan at it, modifies_register() and is_register_read() answer true for
+// every register, liveness answers LIVE there, and promote-* treat it as a
+// CALL. (A %rep block's body and a line with an unknown mnemonic are
+// treated the same way.) Running "v32as -E -P" first still optimizes more:
+// v32opt then sees the macro's instructions themselves.
+// ===================================================================
+bool is_macro_call_node(const AsmNode *node) {
+    return node && node->type == OP_OTHER && node->pp_kind == PPK_UNKNOWN_CODE;
+}
+
+bool range_has_macro_call(const AsmNode *from, const AsmNode *to) {
+    for (const AsmNode *n = from; n; n = n->next) {
+        if (is_macro_call_node(n)) return true;
+        if (n == to) break;
+    }
+    return false;
+}
+
+// How many macro-call lines the program has; the first one's text (trimmed)
+// goes to first[] when first_sz > 0.
+int count_macro_calls(const AsmNode *head, char *first, size_t first_sz) {
+    int n = 0;
+    if (first && first_sz) first[0] = '\0';
+    for (const AsmNode *p = head; p; p = p->next) {
+        if (!is_macro_call_node(p)) continue;
+        if (n++ == 0 && first && first_sz) {
+            const char *t = p->raw;
+            while (*t == ' ' || *t == '\t') t++;
+            size_t l = strcspn(t, ";");
+            while (l > 0 && (t[l - 1] == ' ' || t[l - 1] == '\t')) l--;
+            if (l >= first_sz) l = first_sz - 1;
+            memcpy(first, t, l);
+            first[l] = '\0';
+        }
+    }
+    return n;
 }
 
 // BUG FIX (safety net): remove_node() is the single choke point every
@@ -746,6 +798,37 @@ static void write_unscoped(FILE *fp, const char *text) {
     }
 }
 
+// v32as's directives that are not instructions (src/tables.c there): data
+// lines and symbol declarations. Any other unknown word heading a line is a
+// macro's name.
+static bool is_v32as_directive(const char *w) {
+    static const char *const kw[] = { "integer", "float", "string", "zstring", "pointer",
+                                      "datafile", "global", "extern", "datasym" };
+    for (size_t i = 0; i < sizeof(kw) / sizeof(kw[0]); i++)
+        if (str_case_eq(w, kw[i])) return true;
+    return false;
+}
+
+// Which block-structure directive a (trimmed) line is: %macro / %imacro,
+// %endmacro, %rep, %endrep (v32as spells them in any case), or none.
+enum { PPB_NONE = 0, PPB_MACRO, PPB_ENDMACRO, PPB_REP, PPB_ENDREP };
+#define PP_MAX_DEPTH 64
+static int pp_block_directive(const char *t) {
+    if (t[0] != '%') return PPB_NONE;
+    t++;
+    while (*t == ' ' || *t == '\t') t++;
+    char w[16];
+    size_t l = 0;
+    while (l < sizeof(w) - 1 && isalpha((unsigned char)t[l])) { w[l] = t[l]; l++; }
+    w[l] = '\0';
+    if (isalnum((unsigned char)t[l]) || t[l] == '_') return PPB_NONE;   // a longer word ("%macros")
+    if (str_case_eq(w, "macro") || str_case_eq(w, "imacro")) return PPB_MACRO;
+    if (str_case_eq(w, "endmacro")) return PPB_ENDMACRO;
+    if (str_case_eq(w, "rep"))      return PPB_REP;
+    if (str_case_eq(w, "endrep"))   return PPB_ENDREP;
+    return PPB_NONE;
+}
+
 AsmNode* parse_vircon32_asm(const char *filename) {
     FILE *fp = open_scoped(filename);
     if (!fp) {
@@ -757,6 +840,7 @@ AsmNode* parse_vircon32_asm(const char *filename) {
     // Create dummy head for easier list management
     AsmNode *dummy_head = create_node(NULL, OP_OTHER, NULL, NULL, NULL);
     AsmNode *tail = dummy_head;
+    int pp_stack[PP_MAX_DEPTH], pp_depth = 0;            // open %macro / %rep blocks
 
     // Lines are read whole, whatever their length (a long string literal or
     // pointer table is one line); `raw` is the same text without its line
@@ -777,6 +861,34 @@ AsmNode* parse_vircon32_asm(const char *filename) {
         raw[strcspn(raw, "\r\n")] = '\0';
 
         char *trimmed = trim(line);
+
+        // --- %macro definitions and %rep blocks (see PpKind in asm.h) ---
+        // Every line from "%macro" to its "%endmacro" is text for the
+        // preprocessor; every instruction line between "%rep" and "%endrep"
+        // runs a number of times v32opt does not model: unknown code.
+        {
+            int dk = pp_block_directive(trimmed);
+            if (dk == PPB_MACRO || dk == PPB_REP) {
+                if (pp_depth < PP_MAX_DEPTH) pp_stack[pp_depth] = dk;
+                pp_depth++;
+            }
+            bool in_def = false, in_rep = false;
+            for (int k = 0; k < pp_depth && k < PP_MAX_DEPTH; k++) {
+                if (pp_stack[k] == PPB_MACRO) in_def = true;
+                if (pp_stack[k] == PPB_REP)   in_rep = true;
+            }
+            if ((dk == PPB_ENDMACRO || dk == PPB_ENDREP) && pp_depth > 0) {
+                pp_depth--;
+                in_def = in_def || (dk == PPB_ENDMACRO);
+            }
+            if (in_def || in_rep) {
+                AsmNode *node = create_node(raw, OP_OTHER, NULL, NULL, NULL);
+                if (in_def) node->pp_kind = PPK_MACRO_DEF;
+                else if (trimmed[0] && trimmed[0] != ';' && trimmed[0] != '%') node->pp_kind = PPK_UNKNOWN_CODE;
+                tail->next = node; node->prev = tail; tail = node;
+                continue;
+            }
+        }
 
         // --- Blank Lines & Comments ---
         if (strlen(trimmed) == 0 || trimmed[0] == ';') {
@@ -905,6 +1017,17 @@ AsmNode* parse_vircon32_asm(const char *filename) {
         else if (str_case_eq (mnem, "ATAN2"))  type  = OP_ATAN2;
         else if (str_case_eq (mnem, "LOG"))  type  = OP_LOG;
         else if (str_case_eq (mnem, "POW"))  type  = OP_POW;
+
+        // A line that is not an instruction, a label, a preprocessor line or
+        // one of v32as's own directives (integer, string, ...) is a macro
+        // call: unknown code (see is_macro_call_node()). Its operands are
+        // not parsed, so no pass rewrites them.
+        if (type == OP_OTHER && code_trimmed[0] != '%' && !is_v32as_directive(mnem)) {
+            AsmNode *node = create_node(raw, OP_OTHER, mnem, NULL, NULL);
+            node->pp_kind = PPK_UNKNOWN_CODE;
+            tail->next = node; node->prev = tail; tail = node;
+            continue;
+        }
 
         AsmNode *node = create_node(raw, type, mnem, dst, src);
         tail->next = node; node->prev = tail; tail = node;

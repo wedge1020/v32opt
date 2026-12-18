@@ -1,5 +1,25 @@
 # v32opt changes
 
+## 20261218-dev
+
+* **A macro call is unknown code** (every level). `v32opt` has no preprocessor and does not read `%include` files,
+  so it cannot see what a line such as `SYS3 SYS_NUMBER, 20, 0, R1` does. It used to take such a line for a data
+  directive, which says nothing about registers, and the passes stepped over it: at `-O2`, `peephole-dead-stores`
+  deleted the load that set up a macro's argument (`mov R1, [SCORE]` before `SYS3 ..., R1`), and
+  `peephole-compiler-myopia` the reload after a call (`mov R0, [LIVES]` after `SYS2 ...`). In Computer
+  Organization's brkC that was four loads in the drawing code and one in the game loop, which is why its Makefile and grader
+  ran `v32as -E -P` first. Now a line that is not an instruction, a label, a `%` line or a data directive v32as
+  knows (`integer`, `float`, `string`, `zstring`, `pointer`, `datafile`, `global`, `extern`, `datasym`) is a macro
+  call, and every pass treats it like a `CALL` to code it cannot see: liveness, dataflow and constant folding, CSE,
+  the peepholes and register promotion take it as reading and writing every register and memory, and no pass
+  changes the line. The body of a `%rep` block is the same; the body of a `%macro` defined in the file is
+  preprocessor text and is left as written. `-v` counts the macro calls and names the first. Code without macros
+  optimizes exactly as before: brkC expanded with `v32as -E -P`, the 167 test programs and 150 `genasm.py` programs
+  give byte-identical output at `-O2` and `-O3`. On brkC as written, `-O2` now keeps every load. `testing/macro-calls`
+  checks it (static checks at `-O1`..`-Os`, and the RAM image in v32sim); `testing/differential/run.py` takes
+  `V32ASFLAGS=` to assemble programs that use v32as's `%macro`, searching the program's own directory for its
+  `%include` files.
+
 ## 20261214-dev
 
 * **Integer-mode number checks are removed** (`peephole-lua-checks`, `-L lua`, `-O1` and up). In `v32lua --int`

@@ -28,6 +28,7 @@ V32STOCK = os.environ.get('V32STOCK', 'compile')    # ... which must be built (C
 V32OPT = os.environ.get('V32OPT', os.path.join(HERE, '..', '..', 'bin', 'v32opt'))
 WORK   = os.environ.get('WORK', os.path.join(HERE, 'work'))
 STRICT = bool(os.environ.get('STRICT'))
+ASFLAGS = os.environ.get('V32ASFLAGS', '--standard').split()  # v32as options; '' for the extended preprocessor (%macro)
 MAXF   = os.environ.get('MAXF', '40')       # frames (250000 cycles each) before a run counts as timed out
 NDUMP  = 3002                               # RAM words read back
 CYC    = 3000                               # RAM words 3000/3001 receive the cycle / frame counters
@@ -109,7 +110,9 @@ def run_one(src, flags, tag):
         text = open(base + '.opt.asm').read()
     final = base + '.asm'
     open(final, 'w').write(with_counters(text))
-    r = sh([V32AS, '--standard', final, '-o', base + '.vbin'])
+    # without --standard, a hand-written file's own directory is searched for its %include files
+    inc = ['-I', os.path.dirname(os.path.abspath(src))] if src.endswith('.asm') and '--standard' not in ASFLAGS else []
+    r = sh([V32AS, *ASFLAGS, *inc, final, '-o', base + '.vbin'])
     if r.returncode: return dict(err='v32as: ' + (r.stdout + r.stderr)[:300])
     v32_file(base + '.vbin', base + '.v32')
     r = sh([V32SIM, '-r', '-x', '-n', '-B', bios_stub(), '-E', '0x20000000', '--frame-us=0', '--fixed-clock', '--seed=1',

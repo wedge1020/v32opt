@@ -1,4 +1,4 @@
-.TH V32OPT 1 "December 2026" "v32opt 20261214-dev" "User Commands"
+.TH V32OPT 1 "December 2026" "v32opt 20261218-dev" "User Commands"
 .SH NAME
 v32opt \- optimize Vircon32 assembly code
 .SH SYNOPSIS
@@ -897,6 +897,18 @@ in
 are treated as loop headers by promote-loops (judged over the
 .B __function_
 they sit in).
+.B v32opt
+does not expand macros or read
+.B %include
+files: a line that calls a macro is unknown code, which may read and
+write every register and memory, and no pass changes it; the body of a
+.B %rep
+block is the same, and a
+.B %macro
+defined in the file is left as written. Expand the file first
+(\fBv32as \-E \-P \-\-keep\-locals\fP) to let the passes see inside;
+.B \-v
+counts the macro calls.
 .TP
 .B Disassembled CARTs
 .B disassemble
