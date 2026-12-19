@@ -213,6 +213,33 @@ ligne
 par passe ayant modifié quelque chose, puis
 .IR total : N .
 .TP
+.BR \-\-abi " abi"
+Convention d'appel de l'entrée : \(dqauto\(dq (par défaut : ce que dit l'en-tête
+.B ;@hints
+de l'entrée, sinon \(dqstock\(dq), \(dqstock\(dq (callee-save, comme le compilateur
+standard de Vircon32) ou \(dqcaller-save\(dq (comme v32cc et v32lua). Avec du code
+caller-save, les passes de promotion en registres n'ajoutent pas d'instructions
+.B PUSH
+et
+.B POP
+aux fonctions qu'elles modifient. Un compilateur peut aussi transmettre la
+convention, les mots du cadre dont l'adresse est prise, \(dqnoinline\(dq et les
+accès volatils dans des lignes de commentaire
+.BR ;@ ;
+il peut aussi transmettre des demandes du source : \(dqinline\(dq,
+\(dqalwaysinline\(dq, \(dqhot\(dq et \(dqcold\(dq sur une fonction (la limite de taille de
+.BR \-finline ,
+et la chaleur de ses boucles) et des lignes
+.B ;@loop
+avant une boucle (\(dqunroll=N\(dq, \(dqunroll=full\(dq, \(dqnounroll\(dq, \(dqhot\(dq,
+\(dqcold\(dq) ; voir
+.IR doc/hints.md .
+Un
+.B ;@v
+sur une instruction qui n'accède pas à la mémoire est signalé une fois, à la
+lecture du fichier, comme indication mal placée (il ne marque que les lectures
+et les écritures) ; rien d'autre ne change.
+.TP
 .BR \-L " mode" ", " \-\-langmode " mode"
 Mode de langage, \(dqc\(dq (par défaut) ou \(dqlua\(dq (sans
 distinction de casse). Utilisez \(dqc\(dq pour le C, pour le C++ compilé

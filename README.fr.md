@@ -414,6 +414,24 @@ travers les appels (`-fno-promote-loops-calls`) ; `-O3` ajoute `lua-loop-version
 (ci-dessous). L'effet mesuré est dans
 [doc/lua-loops.md](doc/lua-loops.md).
 
+### Indications du compilateur (commentaires `;@`)
+
+Un compilateur peut indiquer à `v32opt` ce qu'il sait dans des lignes de commentaire
+`;@` (elles s'assemblent comme des commentaires, donc rien d'autre ne les remarque) :
+la convention d'appel (`abi=caller-save` pour v32cc, qui épargne aux passes de
+promotion une paire `PUSH`/`POP` par registre), quels mots du cadre ont leur adresse
+prise (`escapes=`, pour qu'un seul `&x` ne garde plus en mémoire toutes les variables
+locales de la fonction), `noinline` et les accès `volatile` (`;@v`, jamais fusionnés,
+transférés ni supprimés). Il peut aussi transmettre ce que le programmeur a demandé
+dans le source : des fonctions `inline` / `always_inline` / `hot` / `cold` (la limite
+de taille de l'intégration en ligne, et si les boucles d'une fonction peuvent grandir)
+et, par boucle, `#pragma unroll N` / `nounroll` / hot / cold (`;@loop`). Un fichier
+sans indications est optimisé exactement comme avant. Un `;@v` sur une instruction qui
+n'accède pas à la mémoire est une indication mal placée : elle est signalée une fois, à
+la lecture du fichier, et ne change rien d'autre.
+Le format et ses règles sont dans [doc/hints.md](doc/hints.md).
+Les marqueurs de ligne source (`;@src`, `-g`, `--strip-src`, `--check-src`) et les enregistrements de variables (`;@var`, `;@scope`, `;@home`, `--check-vars`) sont décrits dans [doc/srcmarks.md](doc/srcmarks.md) ; la suppression des vérifications de type de `-L lua` (`-fpeephole-lua-checks`) utilise les indications `;@loop kind=for`, `;@cold` et `clobbers=`.
+
 ### Assembleur écrit à la main
 
 Utilisez le mode C par défaut. À savoir :
@@ -497,10 +515,11 @@ v32opt <entrée.asm> [-o sortie.asm] [options]
 | `-t` | **Mode Test** | Affiche un résumé `passe:nombre` lisible par une machine (plus une ligne `total:N`). |
 | `-d` | **Marquage de Débogage** | Marque chaque optimisation dans la sortie même, par des commentaires `; [DEBUG <passe>] ...`. |
 | `-L <c\|lua>`, `--langmode` | **Mode de Langage** | `lua` active la prise en compte des types NaN-boxed pour la sortie de `v32lua` ; `c` (par défaut) pour le C, le C++ et l'assembleur (voir [Langages Sources](#langages-sources--c-c-lua-et-assembleur)). |
+| `--abi <auto\|stock\|caller-save>` | **Convention d'Appel** | `stock` (callee-save, le compilateur standard : ce que signifie `auto` sauf si l'entrée dit autre chose) ou `caller-save` (v32cc, v32lua) : les passes de promotion n'ajoutent alors aucun `PUSH`/`POP`. `auto` lit l'en-tête `;@hints` de l'entrée (voir [Indications du compilateur](doc/hints.md), en anglais). |
 | `--dot <fichier>` | **Export du CFG** | Exporte le Graphe de Flot de Contrôle dans un fichier `.dot` Graphviz pour le visualiser. |
 | `--trigger-max=<N>` | **Plafond de Bissection** | Budget global du total des transformations appliquées (voir ci-dessous). |
-| `--profile <fichier>` | **Boucles Guidées par Profil** | Un profil par lignes fait avec `scripts/v32prof.py` : les boucles chaudes sont déroulées davantage, les froides laissées intactes. |
-| `-f<réglage>=N` | **Limites des Boucles** | Les limites de taille des passes de boucles (voir « Réglage des passes de boucles »). |
+| `--profile <fichier>` | **Boucles Guidées par Profil** | Un profil par lignes fait avec `scripts/v32prof.py` : les boucles chaudes sont déroulées davantage, les froides laissées intactes (voir [Passes de boucles guidées par profil](#passes-de-boucles-guidées-par-profil---profile)). |
+| `-f<réglage>=N` | **Limites des Boucles** | Les limites de taille des passes de boucles (voir [Réglage des passes de boucles](#réglage-des-passes-de-boucles)). |
 | `-V`, `--version` / `-h`, `--help` | **Information** | Affiche la version, ou un résumé de l'utilisation, puis quitte. |
 
 `v32opt` n'affiche rien en cas de succès, sauf si `-v` ou `-t` est
@@ -566,7 +585,7 @@ Vous pouvez activer ou désactiver des passes précises avec `-f<nom>` et
 `-fno-<nom>` :
 
 ```bash
-# Exemple : lancer O2 mais désactiver les chaînes de sauts et ajouter la promotion en registres dans les boucles
+# Exemple : lancer O2 mais désactiver les chaînes de sauts et la promotion en registres dans les boucles
 $ v32opt game.asm -O2 -fno-peephole-jmp-chain -fno-promote-loops
 ```
 
@@ -617,7 +636,9 @@ par image (et cela *pourrait* améliorer les performances).
 Supprime les copies d'un registre vers lui-même (`MOV r, r`) et
 l'arithmétique neutre (`IADD`/`ISUB` avec `0`). Elle convertit aussi les
 multiplications par 2 en additions du registre avec lui-même
-(`IADD r, r`), par clarté idiomatique.
+(`IADD r, r`), par clarté idiomatique. `FSUB r, 0.0` disparaît aussi :
+`x - 0.0` vaut `x` pour tout flottant, `-0.0` compris. `FADD r, 0.0` et
+`FSUB r, -0.0` restent, car les deux changent `-0.0` en `+0.0`.
 
 ```vircon32
 ; AVANT                              ; APRÈS
@@ -629,10 +650,6 @@ IMUL R3, 2                           IADD R3, R3
 
 FSUB R4, 0.0                         ; (x - 0.0 supprimée)
 ```
-
-`FSUB r, 0.0` disparaît aussi : `x - 0.0` vaut `x` pour tout flottant, `-0.0`
-compris. `FADD r, 0.0` et `FSUB r, -0.0` restent, car les deux changent `-0.0`
-en `+0.0`.
 
 Comme pour l'élimination des paires, repérez les opérations mathématiques
 évidentes qui ne produisent aucun changement. Elles peuvent être retirées
@@ -694,8 +711,8 @@ done:
 
 La comparaison peut être `ILT`/`ILE` avec `JF` ou `IGE`/`IGT` avec `JT`, contre
 0, et la négation `ISGN` ou `IMUL r, -1`. La même forme sur un mot du cadre
-(telle que la laisse le code compilé non promu) devient chargement, `IABS`,
-écriture. Le résultat de la comparaison ne doit pas être relu. La forme
+(chargement, comparaison, saut, chargement, négation, écriture, telle que la
+laisse le code compilé non promu) devient chargement, `IABS`, écriture. Le résultat de la comparaison ne doit pas être relu. La forme
 flottante est laissée telle quelle : elle diffère de `FABS` pour `-0.0` et les
 NaN. Un `if`/`else` qui calcule les deux cas séparément n'est pas reconnu.
 
@@ -814,8 +831,10 @@ toutes les instructions.
 
 ### Écritures Mortes de Registre (`peephole-dead-regs`)
 
-La sortie du compilateur (et des passes promote) regorge d'instructions
-qui n'écrivent qu'un registre que personne ne relit. Cette passe les
+La sortie du compilateur (et celle des passes de promotion) regorge
+d'instructions qui n'écrivent qu'un registre que personne ne relit : un
+temporaire copié en place et jamais utilisé, une valeur écrasée par
+l'instruction suivante, un résultat de comparaison jeté. Cette passe les
 supprime.
 
 ```vircon32
@@ -826,15 +845,18 @@ MOV  R0, R4                          ; (R0 est réécrit en tête de boucle)
 JMP  __loop                          JMP  __loop
 ```
 
-Seules les instructions dont le seul effet est l'écriture sont candidates
-(`MOV`, `LEA`, arithmétique, décalages, logique, comparaisons,
-conversions) : jamais `IN`/`POP`, divisions, `MOD`, fonctions
-transcendantes, `MOVS`/`SETS`/`CMPS` ni `CALL`. Elle n'est supprimée que
-si `liveness.c` (la requête sensible au flot de contrôle de
-`peephole-zero-test`) prouve qu'aucun chemin ne lit le registre. `R0` est
-vivant à chaque `RET`, ainsi que tout registre qu'un appelant direct lit
-après l'appel (l'auxiliaire de division non signée de v32cc renvoie le
-reste dans `R1`).
+Seules les instructions dont le seul effet est l'écriture du registre sont
+candidates (`MOV`, `LEA`, l'arithmétique entière et flottante, les décalages,
+la logique, les comparaisons et les conversions) : jamais `IN`/`POP`, les
+divisions et les `MOD` ni les fonctions transcendantes (elles peuvent lever des
+erreurs), `MOVS`/`SETS`/`CMPS` ni `CALL`. Une écriture n'est supprimée que si
+`liveness.c` -- la requête sensible au flot de contrôle qu'utilise
+`peephole-zero-test` -- prouve que le registre n'est lu sur aucun chemin (elle
+suit les sauts et regarde dans les appelés ; tout ce qu'elle ne peut pas suivre
+compte comme « lu »). `R0` est vivant à chaque `RET` (la valeur de retour), ainsi
+que tout registre qu'un appelant direct lit après l'appel : l'auxiliaire de
+division non signée de v32cc renvoie le reste dans `R1`, et une écriture dans ce
+registre n'est pas morte.
 
 ### Nettoyage des Copies (`peephole-copies`)
 
@@ -846,18 +868,19 @@ un registre pour être traitée. Deux réécritures sur du code linéaire
 ; AVANT                              ; APRÈS
 MOV  R1, R4                          IADD R4, 1
 IADD R1, 1
-MOV  R4, R1                          ; (copie d'entrée, opération, copie de sortie)
+MOV  R4, R1                          ; (copie d'entrée, opération, copie de sortie : R1 mort)
 
 MOV  R1, R6                          ; (R1 désormais mort : supprimé)
 ILT  R0, R1                          ILT  R0, R6
 ```
 
 *Coalescence :* `MOV Rt, Rs / ... / MOV Rs, Rt` autour d'une fenêtre qui
-ne mentionne pas `Rs`, avec `Rt` mort ensuite, renomme la fenêtre sur `Rs`.
-*Propagation :* après `MOV Rt, Rs`, les lectures de `Rt` jusqu'à la
-prochaine écriture de l'un ou l'autre lisent `Rs` ; la copie disparaît si
-`Rt` est mort. Avec `peephole-dead-regs`, c'est ce qui rend la promotion
-rentable.
+ne mentionne pas `Rs`, avec `Rt` mort ensuite, équivaut à la fenêtre renommée
+sur `Rs`, sans les deux copies. *Propagation :* après `MOV Rt, Rs`, les lectures
+de `Rt` jusqu'à la prochaine écriture de l'un ou l'autre lisent `Rs` ; la copie
+disparaît alors si `Rt` est mort. Avec `peephole-dead-regs`, c'est ce qui rend
+rentable la promotion en registres : la promotion transforme `[BP-2]` en `R4`
+mais laisse une copie à chaque usage, et ces deux passes les annulent.
 
 *Propagation d'immédiats :* après `MOV Rt, imm`, les lectures de `Rt`
 deviennent l'immédiat, lorsqu'elles sont au plus deux, que chacune a une forme
@@ -895,13 +918,13 @@ MOV  R1, 1.5                         FADD R0, 1.5
 FADD R0, R1
 
 MOV  R1, 0x40200000                  FMUL R0, 2.5       ; (le mot hexadécimal réécrit en
-FMUL R0, R1                                             ;  le décimal de mêmes bits)
+FMUL R0, R1                                             ;  le flottant décimal de mêmes bits)
 ```
 
 Un littéral flottant décimal est copié tel quel (dans une opération flottante ou
 un `MOV` de registre, jamais dans une opération entière ni une adresse) ; un
-littéral entier ne va dans une opération flottante que réécrit en un décimal qui se
-relit exactement comme ce mot. Refusés, et laissés tels quels : un littéral entier
+littéral entier hexadécimal ou décimal ne va dans une opération flottante que
+réécrit en un flottant décimal qui se relit exactement comme ce mot. Refusés, et laissés tels quels : un littéral entier
 sans cette écriture (`MOV R1, 5 / FADD R0, R1` : le mot 5 est un dénormalisé), un
 NaN, un infini, un dénormalisé et un symbole.
 
@@ -1245,7 +1268,8 @@ C'est une simple duplication de queue du code à la cible du saut : aucun
 registre n'est lu ou écrit qui ne l'était pas avant. Un saut de retour n'est
 réécrit que si le test est du code linéaire (ni étiquette, ni `CALL`, ni autre
 branchement), si le saut est arrière, si le code qui suit le saut commence par
-l'étiquette de sortie du test, si les étiquettes ne sont définies qu'une fois
+l'étiquette de sortie du test (la continuation est donc la sortie de la
+boucle), si les étiquettes ne sont définies qu'une fois
 (les étiquettes `.local` par défaut de v32cc se répètent par fonction :
 utilisez `--standard`) et si la cible n'est pas une entrée de fonction. Elle
 s'exécute une fois, après les passes promote (qui reconnaissent une boucle à
@@ -1258,7 +1282,7 @@ vitesse ; `-floop-invert` l'active seule.
 
 Une boucle comptée dont le nombre d'itérations est une constante de
 compilation est remplacée par autant de copies de son corps, sans test ni
-saut de retour (voir l'exemple de la version anglaise) :
+saut de retour :
 
 ```vircon32
 ; AVANT                           ; APRÈS (4 itérations)
@@ -1273,63 +1297,106 @@ __for_1_start:                        ...corps, R4 = 0...
 __for_1_end:
 ```
 
-À chaque itération, on supprime le test (3 instructions) et le saut (1).
-Chaque copie garde son `IADD Ri, pas` : le compteur vaut partout la même
+À chaque itération, on supprime le test (3 instructions) et le saut de retour
+(1). Chaque copie garde son `IADD Ri, pas` : le compteur vaut partout la même
 valeur qu'avant, et dans chaque copie les lectures du compteur là où un
-immédiat est accepté sont remplacées par sa valeur. Conditions : le nombre
-d'itérations est calculé à partir de la valeur initiale et du pas constants ;
-le corps n'écrit pas le compteur et ne contient pas de `CALL` ; l'étiquette de
-début n'est référencée que par le saut de retour et les étiquettes du corps
-que depuis l'intérieur (les copies reçoivent des étiquettes neuves) ; le
-registre du test est recréé (`MOV Rc, 1` en tête de chaque copie, `MOV Rc, 0`
-à la sortie normale) quand la vivacité montre que quelqu'un le lit. 16
-itérations et 96 instructions au plus ; les boucles imbriquées se déroulent
-de l'intérieur vers l'extérieur. Elle s'exécute une fois, après le repliement
-des constantes et avant `loop-invert` ; elle fait partie de `-O3` (pas de
-`-Os`, car le code grossit) et `-floop-unroll` l'active seule.
+immédiat est accepté sont remplacées par sa valeur (`global_arr + i` devient
+une adresse que les passes de nettoyage peuvent replier). La forme de boucle
+reconnue est celle que laissent les compilateurs et `promote-*` : `MOV Ri, <imm>`
+comme dernière écriture de `Ri` avant l'étiquette de début, un test
+`MOV Rc, Ri / I<cmp> Rc, <imm> / JF Rc, end`, un corps, `IADD/ISUB Ri, <imm>` et
+`JMP start`.
 
+Correction : le nombre d'itérations est calculé à partir de la valeur initiale
+et du pas constants (avec débordement sur 32 bits) ; aucune instruction du corps
+n'écrit le compteur et le corps ne contient pas de `CALL` ; l'étiquette de début
+n'est référencée que par le saut de retour, et chaque étiquette du corps que
+depuis l'intérieur (les sauts hors du corps, pour `break` et `return`, sont
+conservés ; les étiquettes de chaque copie sont renommées pour rester uniques) ;
+`Rc`, le registre du test, est recréé (`MOV Rc, 1` en tête de chaque copie,
+`MOV Rc, 0` à la sortie normale) quand la vivacité montre que quelqu'un le lit.
+16 itérations et 96 instructions au plus en tout ; les boucles imbriquées se
+déroulent de l'intérieur vers l'extérieur. Elle s'exécute une fois, après le
+repliement des constantes et avant `loop-invert` ; elle fait partie de `-O3` (le
+code grossit ; `-Os` l'écarte) et `-floop-unroll` l'active seule.
 
 ### Repliement de l'Indice de Boucle (`loop-index`)
 
 Le code à base de tableaux adresse les éléments par `base + i`. Quand le
 compteur d'une boucle comptée ne sert qu'à former des adresses d'une même
 base, cette base est repliée dans le compteur lui-même, sans registre
-supplémentaire (voir l'exemple de la version anglaise) : un `IADD Ri, BASE` est
-ajouté une fois avant la boucle, la borne immédiate est décalée de BASE à la
-compilation et chaque paire `MOV Rt, BASE / IADD Rt, Ri` devient
-`MOV Rt, Ri`. Une instruction de moins par usage et par itération.
-Conditions : toute autre mention du compteur est la seconde moitié d'une paire
-adjacente de cette même base (un nombre ou un `%define` qui s'y résout) ; la
-borne est immédiate ; le corps n'a pas de `CALL` ; le compteur est mort à
-l'étiquette de fin, à chaque saut vers l'extérieur et à chaque `RET` ; et
-l'étiquette de début n'est atteinte que par continuation. Elle s'exécute une
-fois, après `loop-unroll` et avant `loop-invert` ; elle fait partie de `-O3`,
-et `-floop-index` l'active seule.
+supplémentaire :
+
+```vircon32
+; AVANT                           ; APRÈS
+    MOV R4, 0                         MOV R4, 0
+__for_1_start:                        IADD R4, global_arr       ; une fois
+    MOV R0, R4                    __for_1_start:
+    ILT R0, 64                        MOV R0, R4
+    JF  R0, __for_1_end               ILT R0, 164               ; 64 + global_arr
+    MOV R1, global_arr                JF  R0, __for_1_end
+    IADD R1, R4                       MOV R1, R4                ; l'adresse est le compteur
+    MOV R2, [R1]                      MOV R2, [R1]
+    ...                               ...
+```
+
+Une instruction de moins par usage et par itération, pour une instruction une
+seule fois (et les passes de nettoyage réduisent souvent
+`MOV R1, R4 / MOV R2, [R1]` à `MOV R2, [R4]`). Conditions : toute autre mention
+du compteur est la seconde moitié d'une paire adjacente
+`MOV Rt, BASE / IADD Rt, Ri` de cette même base (un nombre ou un `%define` qui
+s'y résout) ; la borne est un immédiat (elle est décalée de la base à la
+compilation) ; le corps n'a pas de `CALL` ; le compteur est mort à l'étiquette
+de fin, à chaque saut vers l'extérieur et à chaque `RET` ; et l'étiquette de
+début n'est atteinte que par continuation. Elle s'exécute une fois, après
+`loop-unroll` et avant `loop-invert` ; elle fait partie de `-O3`, et
+`-floop-index` l'active seule.
 
 ### Déroulage Partiel des Boucles (`loop-unroll-partial`)
 
 Une boucle comptée dont le nombre d'itérations n'est **pas** connu à la
-compilation paie son test et son saut à chaque itération. Cette passe exécute K
-itérations (4, ou 2 pour un corps plus grand) par tour d'une nouvelle boucle
-principale, derrière une seule garde qui vérifie que les K passeront le test, et
-garde la boucle d'origine pour finir les 0..K-1 itérations restantes (voir
-l'exemple de la version anglaise). Sur 4 itérations, 3 tests et 3 sauts
-disparaissent. La garde n'utilise que le registre du test d'origine : une
-borne immédiate est décalée à la compilation ; une borne en registre ou en
-emplacement de cadre utilise `MOV Rc, borne / ISUB Rc, (K-1)*pas /
-I<miroir> Rc, Ri`. Conditions : la comparaison est cohérente avec le sens du
-pas (`ILT`/`ILE` avec un pas positif, `IGT`/`IGE` avec un pas négatif ; `INE`
-est laissé) ; la borne ne change pas dans le corps (immédiate ; registre que le
-corps n'écrit pas ; emplacement `[BP+N]` qu'aucune instruction du corps
-n'écrit, dans une fonction dont l'adresse de cadre ne s'échappe jamais) ; le
-corps n'a pas de `CALL`, n'écrit pas le compteur hors de son pas et compte au
-plus 24 instructions ; les registres temporaires du test sont morts à l'entrée
-du corps, à l'étiquette de fin et à chaque saut vers l'extérieur ; les
-étiquettes du corps ne sont référencées que de l'intérieur et reçoivent de
-nouveaux noms dans chaque copie. Elle s'exécute après `loop-unroll` et
+compilation paie encore son test et son saut de retour à chaque itération.
+Cette passe exécute K itérations (4, ou 2 pour un corps plus grand) par tour
+d'une nouvelle boucle principale, derrière une seule garde qui vérifie que les K
+passeront le test, et garde la boucle d'origine pour finir les 0..K-1
+itérations restantes :
+
+```vircon32
+; APRÈS (K = 4)
+__v32opt_unroll_1:
+    MOV R0, [BP+2]                    ; la borne n
+    ISUB R0, 3                        ; n - (K-1)*pas
+    IGT  R0, R4                       ; i < n - 3  <=>  les 4 itérations suivantes passent
+    JF   R0, __for_1_start            ; sinon : la boucle du reste
+    ...corps...  IADD R4, 1           ; quatre copies
+    ...
+    JMP __v32opt_unroll_1
+__for_1_start:                        ; la boucle d'origine, désormais celle du reste
+    MOV R0, R4
+    MOV R1, [BP+2]
+    ILT R0, R1
+    JF  R0, __for_1_end
+    ...
+```
+
+Sur 4 itérations, 3 tests et 3 sauts de retour disparaissent (`loop-invert`
+inverse ensuite aussi la nouvelle boucle principale). La garde n'utilise que le
+registre du test lui-même : une borne immédiate est décalée à la compilation
+(`ILT Rc, X-(K-1)*pas`) ; une borne en registre ou en emplacement de cadre
+utilise `MOV Rc, borne / ISUB Rc, (K-1)*pas / I<miroir> Rc, Ri`. Conditions : la
+comparaison est cohérente avec le sens du pas (`ILT`/`ILE` avec un pas positif,
+`IGT`/`IGE` avec un pas négatif ; `INE` est laissé) ; la borne ne change pas dans
+le corps (immédiate ; registre que le corps n'écrit jamais ; emplacement
+`[BP+N]` qu'aucune instruction du corps n'écrit, dans une fonction dont
+l'adresse de cadre ne s'échappe jamais) ; le corps n'a pas de `CALL`, n'écrit pas
+le compteur hors de son pas et compte au plus 24 instructions ; les registres
+temporaires du test sont morts à l'entrée du corps, à l'étiquette de fin et à
+chaque saut vers l'extérieur ; les étiquettes du corps ne sont référencées que de
+l'intérieur et reçoivent de nouveaux noms dans chaque copie. (Une borne à
+l'exécution à moins de `(K-1)*|pas|` de la limite des 32 bits déborderait ;
+aucune borne réelle ne l'est.) Elle s'exécute après `loop-unroll` et
 `loop-index`, avant `loop-invert` ; elle fait partie de `-O3`, et
 `-floop-unroll-partial` l'active seule.
-
 
 ### Réduction de Force des Pointeurs (`loop-strength`)
 
@@ -1466,14 +1533,27 @@ par `MOV` supprimé.
 variable visible `i` de `for i = a, b, s` dans son propre mot de cadre et y copie
 le compteur caché au début de chaque itération. Lorsque la ligne `;@loop kind=for`
 porte `var=N` (le compilateur promet qu'entre l'étiquette de début et celle de fin
-rien d'autre que cette copie n'écrit le mot), la passe lit le compteur au lieu de
-la variable et supprime la copie. Avant de croire `var=`, elle vérifie que l'en-tête
-a exactement la forme attendue, que le compteur est écrit une fois, juste avant le
-saut de retour, que toute autre mention du mot est un simple chargement, que rien
-ne saute à l'intérieur de la boucle, qu'aucune adresse n'est prise, que rien n'est
-volatil et que le mot est écrit avant d'être lu à chaque sortie. Une boucle qui ne
-satisfait pas ces conditions garde sa copie, comme la sortie d'un v32lua qui
-n'écrit pas `var=`. Les règles sont dans [doc/hints.md](doc/hints.md).
+de la boucle rien d'autre que cette copie n'écrit le mot), la passe lit plutôt
+l'emplacement du compteur et supprime la copie :
+
+```vircon32
+; AVANT                              ; APRÈS
+start:  MOV Ra, [BP+c]               start:  MOV Ra, [BP+c]
+        MOV Rk, Ra                           MOV Rk, Ra     ; (morte désormais : peephole-dead-regs)
+        ... JT Ra, end                       ... JT Ra, end
+        MOV [BP+v], Rk                       ; (supprimée)
+        ... MOV Rn, [BP+v] ...               ... MOV Rn, [BP+c] ...
+        MOV [BP+c], Rs                       MOV [BP+c], Rs
+        JMP start                            JMP start
+```
+
+Avant de croire `var=`, elle vérifie que l'en-tête a exactement cette forme, que le
+compteur est écrit une fois, juste avant le saut de retour, que toute autre mention
+du mot est un simple chargement, que rien ne saute à l'intérieur de la boucle,
+qu'aucune adresse n'est prise, que rien n'est volatil et que le mot est écrit avant
+d'être lu à chaque sortie. Une boucle qui ne satisfait pas ces conditions garde sa
+copie, comme la sortie d'un v32lua qui n'écrit pas `var=`. Les règles sont dans
+[doc/hints.md](doc/hints.md).
 
 ### Vérifications de nombre en mode entier (`v32lua --int`)
 
@@ -1543,7 +1623,8 @@ programme prend l'adresse. Une globale dont l'adresse n'apparaît que comme nomb
 Le test de bornes ne sort que pour un indice égal au compteur moins une constante, avec
 `counter=`, `limit=` et un `stepval=` positif sur la ligne `;@loop` et aucune écriture
 dans le mot de la limite dans la boucle ; la capacité du tableau de v32lua ne fait que
-croître. `loop-invert` inverse aussi les copies.
+croître. `loop-invert` inverse aussi les copies (avec leur
+test de sortie en bas).
 
 Mesuré en `-O3` contre `-O3 -fno-lua-loop-version`, même état de jeu : ARCAVITA
 (`--int`, session de 4400 images) de 22,76 % à 21,75 % de CPU (-4,4 % de cycles),
@@ -1555,13 +1636,20 @@ grande colonie de 34,12 % à 31,94 % ; Breakout, 3000 images, -3,6 % de cycles e
 Les limites des passes de boucles sont des options de ligne de commande
 (`-f<nom>=N`) : chaque programme peut ainsi être amené à son propre optimum
 (`testing/bench/bench.py --tune` automatise la recherche) :
-`loop-unroll-max-trips` (16, itérations que `loop-unroll` supprime
-entièrement), `loop-unroll-max-size` (96, instructions de la boucle déroulée),
-`loop-unroll-partial-factor` (0, copies par tour, 2..8 ; 0 = 4, ou 2 pour les
-gros corps), `loop-unroll-partial-max-body` (24), `loop-unroll-partial-big-body`
-(12), `loop-unroll-partial-min-body` (1) et `loop-invert-max-test` (8, test le
-plus long que `loop-invert` duplique). Les valeurs sont bornées.
 
+| Réglage | Défaut | Signification |
+| --- | --- | --- |
+| `loop-unroll-max-trips=N` | 16 | nombre maximal d'itérations que `loop-unroll` supprime entièrement |
+| `loop-unroll-max-size=N` | 96 | nombre maximal d'instructions dans une boucle entièrement déroulée |
+| `loop-unroll-partial-factor=N` | 0 | copies par tour (2..8) ; 0 = 4, ou 2 pour les gros corps |
+| `loop-unroll-partial-max-body=N` | 24 | plus gros corps déroulé partiellement |
+| `loop-unroll-partial-big-body=N` | 12 | au-delà, le facteur automatique tombe à 2 |
+| `loop-unroll-partial-min-body=N` | 1 | plus petit corps déroulé partiellement |
+| `loop-invert-max-test=N` | 8 | test de boucle le plus long que `loop-invert` duplique |
+
+Les valeurs sont bornées à des plages raisonnables. Des limites plus basses
+signifient moins de croissance du code ; plus hautes, plus de vitesse sur les
+longues boucles.
 
 ### Passes de boucles guidées par profil (`--profile`)
 
@@ -1571,22 +1659,30 @@ deviner :
 
 ```bash
 scripts/v32prof.py jeu.asm -o jeu.prof --frames 600       # l'exécute dans v32sim, compte chaque ligne
-v32opt jeu.asm -O3 --profile jeu.prof -o jeuOpt.asm         # le MÊME fichier
+v32opt jeu.asm -O3 --profile jeu.prof -o jeuOpt.asm         # donnez au profil le MÊME fichier
 ```
 
 `v32prof.py` assemble le programme avec les infos de débogage, l'exécute sans
 écran dans `v32sim` (`--profile-out`, `--fixed-clock`, `--seed=1`, `--fixed-cycles`)
 et reporte les compteurs par adresse sur les lignes du fichier. Pour chaque
-boucle, la part de toutes les instructions exécutées entre son étiquette de début
-et son saut de retour décide : **chaude** (au moins `-fprofile-hot=PCT`, 2 % par
-défaut) : `loop-unroll` peut supprimer deux fois plus d'itérations et grossir deux
-fois plus, et `loop-unroll-partial` prend le facteur 8 (s'il est automatique) et
-des corps deux fois plus grands ; **froide** (sous `-fprofile-cold=PCT`, 0,1 %) :
-`loop-invert`, `loop-unroll` et `loop-unroll-partial` la laissent telle quelle ;
-sinon, les limites habituelles s'appliquent. Une boucle créée par une passe, ou
-que le profil ne couvre pas, n'est ni chaude ni froide. Un profil qui ne
-correspond pas au fichier est signalé puis ignoré. Nécessite un `v32sim` avec
-`--profile-out`.
+boucle, c'est la part de toutes les instructions exécutées entre son étiquette de
+début et son saut de retour qui décide :
+
+* **chaude** (au moins `-fprofile-hot=PCT`, 2 % par défaut) : `loop-unroll` peut
+  supprimer deux fois plus d'itérations et grossir deux fois plus, et
+  `loop-unroll-partial` prend le facteur 8 (s'il est automatique) et des corps deux
+  fois plus grands ;
+* **froide** (sous `-fprofile-cold=PCT`, 0,1 % par défaut) : `loop-invert`,
+  `loop-unroll` et `loop-unroll-partial` la laissent telle quelle, si bien que le
+  code rarement exécuté reste petit ;
+* sinon, les limites habituelles s'appliquent.
+
+Une boucle créée par une passe, ou que le profil ne couvre pas, n'est ni chaude ni
+froide. Un profil qui ne correspond pas à l'entrée (la plupart de ses lignes ne
+sont pas des instructions) est signalé puis ignoré. Sur le banc d'essai primes, le
+`-O3` guidé par profil atteint le nombre de cycles du réglage global à facteur 8
+avec environ 10 % de code en moins (`testing/bench/bench.py --profile` le lance).
+Nécessite un `v32sim` avec `--profile-out`.
 
 ---
 
@@ -1594,36 +1690,79 @@ correspond pas au fichier est signalé puis ignoré. Nécessite un `v32sim` avec
 
 Le compilateur C de Vircon32 garde chaque variable locale en mémoire
 (`[BP-1]`, `[BP-2]`, ...) et passe par un registre à chaque usage. Trois
-passes déplacent les locales les plus utilisées dans des registres libres
-(`R1`-`R10`) sur la portion de code où c'est sûr. Seule, elle coûte les
-mêmes cycles ; ce qui rapporte, c'est que les copies qu'elle laisse sont
-ensuite annulées par les passes `-O1` `peephole-copies` et
-`peephole-dead-regs`. Les trois font partie de `-O2` (donc de `-O3` et
-`-Os`) ; `-fno-promote-regs`, `-fno-promote-leaf` et `-fno-promote-loops`
-en écartent une.
+passes déplacent les locales les plus utilisées dans des registres par ailleurs
+inutilisés (`R1`-`R10`) sur la portion de code où c'est sûr. Seule, cette
+promotion coûte les mêmes cycles (`MOV R0, [BP-2]` et `MOV R0, R4` en prennent un
+chacune) ; ce qui rapporte, c'est que les copies de registre qu'elle laisse
+peuvent ensuite être annulées par les passes `-O1` `peephole-copies` et
+`peephole-dead-regs`, et qu'un registre ne peut plus être un alias d'un pointeur
+comme peut l'être un emplacement mémoire.
+Les trois font partie de `-O2` (donc de `-O3` et `-Os`) ; `-fno-promote-regs`,
+`-fno-promote-leaf` et `-fno-promote-loops` en écartent une.
+
+Les trois fonctionnent de la même façon : choisir une locale référencée assez
+souvent dans une région, réécrire chaque référence de la région vers un registre,
+puis ajouter la lecture (et, seulement là où la copie en mémoire peut encore être
+observée, l'écriture) aux bords de la région.
 
 ### Promotion des Emplacements de Pile (`promote-leaf` / `promote-regs`)
 
 * `promote-leaf` travaille sur des **fonctions feuilles** entières (sans
-  `CALL`) : la lecture est placée juste après le prologue.
+  `CALL`) : la lecture est placée juste après le prologue (`MOV BP, SP` /
+  `ISUB SP, N` / sauvegardes).
+
 * `promote-regs` applique la même logique aux fonctions ordinaires, séparément
-  dans chaque tronçon sans `CALL`, et seulement s'il a une entrée et une
+  dans chaque tronçon sans `CALL` (avant le premier `CALL`, entre les appels,
+  après le dernier), et seulement là où ce tronçon n'a qu'une entrée et qu'une
   sortie. Une locale écrite dans un tronçon est réécrite juste avant le
   `CALL` qui le termine, si quelque chose la lit ensuite.
 
-Rien n'est réécrit avant `RET` : le cadre est mort et aucun pointeur ne
-peut le viser (voir plus bas).
+```vircon32
+; AVANT                       ; APRÈS (promote-regs, puis le nettoyage -O1)
+__function_f:                 __function_f:
+    ...                           ...
+    CALL __function_g             CALL __function_g
+    MOV R0, [BP-1]                MOV R4, [BP-1]       ; (lecture unique, après le CALL)
+    IADD R0, R1                   IADD R4, R1          ; (les copies s'annulent)
+    MOV [BP-1], R0
+    MOV R0, [BP-1]                MOV R0, R4
+    IMUL R0, 2                    IMUL R0, 2
+    MOV [BP-1], R0
+```
+
+Rien n'est réécrit avant `RET` : le cadre est mort dès que la fonction
+retourne, et aucun pointeur ne peut le viser (voir plus bas).
 
 ### Promotion en Registres Invariante dans les Boucles (`promote-loops`)
 
-Agit sur les boucles sans `CALL` et promeut les locales utilisées dans le
-corps : la lecture va avant l'étiquette d'en-tête (un vrai préheader) et
-l'écriture après l'étiquette de sortie. La lecture est omise si tout
-chemin écrit le registre avant de le lire, l'écriture si rien hors de la
-boucle ne lit l'emplacement (sauf boucle imbriquée, qui est ré-entrée). Les
-références sont pondérées par l'imbrication (x8 par niveau) : avec peu de
-registres, les boucles les plus internes gagnent. Une boucle non
-promouvable est écartée seule ; ses boucles imbriquées restent examinées.
+Agit sur les boucles sans `CALL` (`__for_N_start`, `__while_N_start`, ...) et
+promeut les locales référencées dans le corps : la lecture va devant l'étiquette
+d'en-tête de la boucle (un vrai préheader, exécuté une fois), l'écriture juste
+après son étiquette de sortie. L'une ou l'autre est omise quand elle ne peut pas
+compter : pas de lecture quand tout chemin à travers la boucle écrit le registre
+avant de le lire, pas d'écriture quand rien hors de la boucle ne lit
+l'emplacement (un compteur de `for` mort ensuite) -- sauf si la boucle se trouve
+dans une autre, qui y rentre de nouveau et relit l'emplacement dans le préheader.
+
+```vircon32
+; AVANT                                  ; APRÈS
+    MOV [BP-2], R0                           MOV [BP-2], R0
+__for_1_start:                               MOV R4, [BP-2]       ; (préheader)
+    MOV R0, [BP-2]                       __for_1_start:
+    ...                                      MOV R0, R4
+    MOV R0, [BP-2]                           ...
+    IADD R0, 1                               IADD R4, 1           ; (après le nettoyage)
+    MOV [BP-2], R0                           JMP __for_1_start
+    JMP __for_1_start                    __for_1_end:
+__for_1_end:                                 ...
+    ...
+```
+
+Les références sont pondérées par l'imbrication des boucles : quand il n'y a pas
+assez de registres libres pour tous les candidats, les variables des boucles les
+plus internes gagnent. Une boucle qui ne peut pas être promue (elle contient un
+`CALL`, un `RET`, ...) est écartée seule ; les boucles imbriquées en elle restent
+examinées.
 
 *À travers les appels :* un `CALL` direct dans la boucle ne l'arrête plus
 si son appelé a une liste `;@fn F clobbers=` (v32lua en écrit une pour les routines
@@ -1641,63 +1780,84 @@ et, si un appelant comptait sur une liste cassée, une nouvelle exécution avec
 
 ### Convention d'appel : à qui sont les registres ?
 
-Le compilateur standard de Vircon32 est **callee-save** : une fonction
-sauvegarde (`PUSH`) chaque registre qu'elle utilise et le restaure avant
-`MOV SP, BP`, car ses appelants gardent des temporaires vivants dans `R1`,
-`R2`, ... à travers un `CALL`. Une locale promue dans un registre que la
-fonction n'a pas sauvegardé détruirait la valeur de l'appelant. Donc, hors
-`-L lua` :
+Une locale promue a besoin d'un registre, et les registres appartiennent à
+quelqu'un. Le **compilateur C standard de Vircon32 est callee-save** : une
+fonction empile (`PUSH`) chaque registre qu'elle utilise (`R1` et au-delà) juste
+après `ISUB SP, N` et les dépile avant `MOV SP, BP`, car ses appelants gardent des
+temporaires vivants dans `R1`, `R2`, ... à travers un `CALL` -- une expression
+comme `h(f(1), f(2)) + f(3) * (f(4) + ...)` garde jusqu'à huit résultats partiels
+dans des registres à travers les appels. Une locale promue dans un registre que la
+fonction n'a jamais sauvegardé détruirait silencieusement la valeur de l'appelant
+(une version antérieure de ces passes faisait exactement cela aux programmes
+compilés par le compilateur standard). Donc, hors `-L lua` :
 
 * un registre que la fonction sauvegarde déjà s'utilise gratuitement ;
-* sinon, un `PUSH` est ajouté après les existants et un `POP` avant les
-  existants sur **chaque** sortie (seulement si toutes les sorties sont des
-  épilogues reconnaissables et que les références justifient les 2
-  instructions de plus ; `R4`-`R10`) ; la nouvelle sauvegarde est refusée quand
-  un opérande `[SP+k]` de la fonction peut l'atteindre : un `PUSH` neuf prend le
-  mot du sommet de la pile, où tombent les `MOV [SP+k], x` de la fonction quand
-  un seul `ISUB SP, N` réserve locales et arguments sortants (sortie de v32cc
+* sinon, la passe ajoute un `PUSH` après les existants et un `POP` avant les
+  dépilements existants de **chaque** sortie -- si toute sortie est un épilogue
+  reconnaissable `MOV SP, BP / POP BP / RET` et que rien ne saute hors de la
+  fonction ; et seulement quand les références justifient les 2 instructions de
+  plus par appel (`R4`-`R10` ; `R2`/`R3` restent à l'écart) ; la nouvelle
+  sauvegarde est refusée quand un opérande `[SP+k]` de la fonction peut
+  l'atteindre : un `PUSH` neuf prend le mot du sommet de la pile, où tombent les
+  écritures d'arguments `MOV [SP+k], x` de la fonction quand un seul
+  `ISUB SP, N` réserve ensemble locales et arguments sortants (sortie de v32cc
   lue comme callee-save, code écrit à la main), et le `POP` de l'épilogue
   rendrait l'argument à l'appelant. Le second `ISUB` du compilateur standard
   pour la zone d'arguments n'est pas concerné ;
-* sinon, la locale reste en mémoire.
+* si aucune des deux n'est possible, la locale reste en mémoire.
 
-`-L lua` est **caller-save** (v32lua sauvegarde autour des appels) : rien
-à sauvegarder. La sortie de v32cc est traitée comme celle du compilateur
-standard : au pire une paire inutile, jamais un résultat faux.
+`-L lua` est **caller-save** (v32lua déverse en mémoire autour des appels et ses
+appelés écrasent librement les registres ; `R0`, `R2` et `R3` renvoient des
+valeurs) : rien à sauvegarder.
+v32cc, qui écrase aussi librement, le signale par `;@hints 1 abi=caller-save` à
+partir de `-O1` ; sans cet en-tête, il est traité comme le compilateur standard :
+une paire push/pop inutile, mais jamais un résultat faux.
 
 ### Ce qui garde un emplacement en mémoire
 
-Ces contrôles portent sur **toute la fonction**, pas seulement la région :
+Ces contrôles portent sur **toute la fonction**, pas seulement la région
+promue : un pointeur créé avant une boucle peut tout autant être l'alias d'un
+emplacement à l'intérieur qu'un pointeur créé dedans.
 
-* L'adresse du cadre s'échappe : `MOV R1, BP`, `LEA R1, [BP-N]`,
-  `IADD R1, BP`, ... ; de même pour toute copie de `SP`.
-* Pas de prologue `MOV BP, SP`.
-* Un tronçon ou une boucle où quelque chose saute de l'extérieur, ou de
+* L'adresse du cadre s'échappe : `MOV R1, BP`, `LEA R1, [BP-N]` (prendre
+  l'adresse d'une locale, d'une structure, d'un tableau), `IADD R1, BP`, ... De
+  même pour tout ce qui copie `SP` ailleurs (`MOV R1, SP`, `LEA R1, [SP+N]`).
+* Pas de prologue `MOV BP, SP` (le code écrit à la main ou `naked` n'a pas de
+  cadre propre dont promouvoir les emplacements).
+* Un tronçon ou une boucle où quelque chose entre ou d'où quelque chose sort par
+  un saut : un saut de l'extérieur vers une étiquette intérieure (un `goto` dans
+  le corps d'une boucle, ou vers l'étiquette de sortie de la boucle), ou de
   l'intérieur vers un point qui éviterait l'écriture.
-* Les paramètres (`[BP+N]`) ne sont jamais promus.
+* Les paramètres (`[BP+N]`) ne sont jamais promus : une copie coûte une lecture
+  et n'économise rien.
 
 ### Choix du registre
 
-Un registre n'est utilisé que s'il est **prouvé libre** : absent de la
-région, et la requête de vivacité (`liveness.c`) montre qu'il n'est lu
-avant réécriture sur aucun chemin depuis la lecture. `R11`-`R13` (opérandes
-implicites de `MOVS`/`SETS`/`CMPS`) ne sont jamais utilisés.
+Un registre n'est utilisé que s'il est **prouvé libre** : il n'apparaît pas dans
+la région, et la requête de vivacité tenant compte du flot de contrôle qu'utilise
+`peephole-zero-test` (`liveness.c`) montre qu'il n'est lu avant d'être réécrit sur
+aucun chemin depuis la lecture. `R11`-`R13` servent aussi d'opérandes implicites
+de `MOVS`/`SETS`/`CMPS` et ne sont jamais utilisés.
 
 ### À quoi s'attendre
 
-Sur environ 190 programmes générés par compilateur (et ~175 de plus via le
-compilateur standard), cycles / taille par rapport à `-O0` :
+Sur environ 190 programmes de test générés par compilateur et exécutés dans le
+simulateur (riches en boucles et en appels, avec des locales dont l'adresse est
+prise ; ~175 de plus via le compilateur standard), cycles / taille de code par
+rapport à `-O0` :
 
 | | v32cc | `compile` standard |
 | --- | --- | --- |
-| `-O2` avant promote et nettoyage | -1,6 % / -3,1 % | -1,6 % / -5,6 % |
+| `-O2` avant les passes de promotion et le nettoyage des copies | -1,6 % / -3,1 % | -1,6 % / -5,6 % |
 | `-O1` (désormais avec le nettoyage) | -3,4 % / -3,8 % | -3,0 % / -6,1 % |
 | `-O2` | -6,9 % / -6,0 % | -4,9 % / -14,5 % |
 | `-O3` | -7,9 % / -6,0 % | -7,0 % / -14,4 % |
 
-`-d` marque chaque lecture et écriture qu'une passe ajoute
-(`; [DEBUG promote-regs] ...`), et `--trigger-max` compte un emplacement
-par variable promue : un défaut se bissecte comme avec toute autre passe.
+L'essentiel du gain de `-O2` sur `-O1` vient de la promotion ; certains
+programmes gagnent jusqu'à 30 %. `-d` marque chaque lecture et écriture qu'une
+passe ajoute (`; [DEBUG promote-regs] ...`), et `--trigger-max` compte un
+emplacement par variable promue : une compilation fautive soupçonnée se bissecte
+comme avec toute autre passe.
 
 ---
 

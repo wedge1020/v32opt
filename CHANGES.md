@@ -9,6 +9,12 @@
 - The registers each line names are worked out once while the liveness tables are built, so the longer walks cost
   no extra time.
 - `testing/stackargs`: new, part of `make check`.
+- **Docs: Spanish and French in line with the English.** README.es.md / README.fr.md gain the section "Compiler hints
+  (`;@` comments)", the `--abi` row of the options table, the code examples and missing sentences of the loop passes
+  (full and partial unrolling, index folding, loop variable reads, tuning table with 7 rows, profile-guided passes),
+  the seven Memory-to-Register Promotion sections translated again in full (v32cc's `;@hints 1 abi=caller-save`, the
+  current weighting), Dead Register Writes and Copy Cleanup as the English has them, and a wrong "add" for "disable" in an
+  example comment. man/v32opt.es.1 / .fr.1 gain `--abi`.
 
 ## 20261218-dev
 

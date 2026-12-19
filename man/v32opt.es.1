@@ -213,6 +213,34 @@ línea
 por cada pasada que cambió algo, y después
 .IR total : N .
 .TP
+.BR \-\-abi " abi"
+Convención de llamada de la entrada: \(dqauto\(dq (el valor por defecto: lo que
+diga la cabecera
+.B ;@hints
+de la entrada y, si no, \(dqstock\(dq), \(dqstock\(dq (callee-save, como el compilador
+estándar de Vircon32) o \(dqcaller-save\(dq (como v32cc y v32lua). Con código
+caller-save, las pasadas de promoción a registros no añaden instrucciones
+.B PUSH
+ni
+.B POP
+a las funciones que modifican. Un compilador también puede indicar la
+convención, las palabras del marco con la dirección tomada, \(dqnoinline\(dq y los
+accesos volátiles en líneas de comentario
+.BR ;@ ;
+también puede transmitir peticiones del código fuente: \(dqinline\(dq,
+\(dqalwaysinline\(dq, \(dqhot\(dq y \(dqcold\(dq en una función (el límite de tamaño de
+.BR \-finline ,
+y lo calientes que son sus bucles) y líneas
+.B ;@loop
+antes de un bucle (\(dqunroll=N\(dq, \(dqunroll=full\(dq, \(dqnounroll\(dq, \(dqhot\(dq,
+\(dqcold\(dq); véase
+.IR doc/hints.md .
+Un
+.B ;@v
+sobre una instrucción que no accede a memoria se informa una vez, al leer el
+archivo, como pista mal colocada (solo marca cargas y almacenamientos); no cambia
+nada más.
+.TP
 .BR \-L " modo" ", " \-\-langmode " modo"
 Modo de lenguaje, \(dqc\(dq (el valor por defecto) o \(dqlua\(dq (en
 mayúsculas o minúsculas). Usa \(dqc\(dq para C, para C++ compilado a
