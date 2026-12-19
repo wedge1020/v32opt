@@ -145,6 +145,7 @@ static unsigned short *g_in      = NULL;   // per-label: registers (bit n = Rn) 
                                            // (only valid where g_in_ok[label]; computed by compute_inputs, a fixed point
                                            // that, unlike the depth-limited walk, copes with recursion)
 static signed char *g_in_ok      = NULL;
+static bool g_regs_ok            = false;  // AsmNode.lv_regs holds (only while the tables are built)
 static bool g_summary_mode       = false;  // flow() is computing g_in: a CALL asks g_in instead of walking the callee
 
 static int cmp_label(const void *a, const void *b) {
@@ -274,8 +275,22 @@ static void liveness_build(AsmNode *head) {
 
     // Any failure below drops the whole session (g_labels NULL): every query then answers LIVE.
     if (!find_entries(head) || !build_classes(head)) { liveness_free(); return; }
+    // the two fixed points walk the whole program many times, and no pass edits it meanwhile: the registers each
+    // line has to do with are worked out once
+    for (AsmNode *n = head; n; n = n->next) {
+        n->lv_regs = 0;
+        if (n->type == OP_LABEL || n->type == OP_OTHER) continue;
+        for (int r = 0; r <= 10; r++) {
+            static const char *const nm[11] = { "R0","R1","R2","R3","R4","R5","R6","R7","R8","R9","R10" };
+            if (is_register_read(n, nm[r]) || modifies_register(n, nm[r]) ||
+                (n->has_dst && n->dst_op.mode == MODE_REG && str_case_eq(n->dst_op.reg, nm[r])))
+                n->lv_regs |= (unsigned short)(1u << r);
+        }
+    }
+    g_regs_ok = true;
     compute_outputs(head);
     compute_inputs();
+    g_regs_ok = false;
 }
 
 static int find_label(const char *name) {
@@ -327,6 +342,62 @@ static bool class_trusts_abi(int cls) {
 }
 
 static int flow(AsmNode *node, const char *reg, int ridx, int depth, int stamp);
+
+// The next 'pointer LABEL' after `e` (blank and comment lines between them skipped), its label in t, or NULL at the
+// end of the table.
+static const AsmNode *table_entry(const AsmNode *e, char t[128]) {
+    for (e = e->next; e && e->type == OP_OTHER; e = e->next) {
+        const char *p = e->raw;
+        while (isspace((unsigned char)*p)) p++;
+        if (!*p || *p == ';') continue;
+        if (strncasecmp(p, "pointer", 7) != 0 || !isspace((unsigned char)p[7])) return NULL;
+        for (p += 7; isspace((unsigned char)*p); p++) {}
+        int k = 0;
+        while (*p && !isspace((unsigned char)*p) && *p != ',' && *p != ';' && k < 127) t[k++] = *p++;
+        t[k] = '\0';
+        while (isspace((unsigned char)*p)) p++;
+        if (*p && *p != ';') t[0] = '\0';                  // a list on one line: not a shape we know (no label: refused)
+        return e;
+    }
+    return NULL;
+}
+
+// `jmp` is the dispatch of a compiled switch,
+//     MOV Rn, TABLE / IADD Rn, Rx / MOV Rn, [Rn] / JMP Rn      TABLE: pointer A / pointer B ...
+// (the compiler has checked the index before it) and every entry is a label we know: the table's label node, else NULL.
+// Only under a ';@hints' header: in hand-written code nothing says that the index stays inside the table.
+static const AsmNode *jump_table(const AsmNode *jmp) {
+    if (!hints_header_seen() || !jmp->has_dst || jmp->dst_op.mode != MODE_REG) return NULL;
+    const char *r = jmp->dst_op.reg;
+    const AsmNode *in[3];
+    const AsmNode *p = jmp->prev;
+    for (int i = 0; i < 3; i++, p = p->prev) {
+        while (p && p->type == OP_OTHER && strchr(" \t;", p->raw[0])) p = p->prev;
+        if (!p || !p->has_dst || p->dst_op.mode != MODE_REG || !str_case_eq(p->dst_op.reg, r) || !p->has_src) return NULL;
+        in[i] = p;
+    }
+    if (in[0]->type != OP_MOV || in[0]->src_op.mode != MODE_INDIRECT || !str_case_eq(in[0]->src_op.reg, r) ||
+        in[0]->src_op.offset != 0 || in[1]->type != OP_IADD || in[1]->src_op.mode != MODE_REG ||
+        str_case_eq(in[1]->src_op.reg, r) || in[2]->type != OP_MOV || in[2]->src_op.mode != MODE_IMMEDIATE) return NULL;
+    int li = find_label(in[2]->src_op.raw);
+    if (li < 0) return NULL;
+    char t[128];
+    int n = 0;
+    for (const AsmNode *e = g_labels[li].node; (e = table_entry(e, t)) != NULL; n++)
+        if (find_label(t) < 0) return NULL;
+    return n ? g_labels[li].node : NULL;
+}
+
+// ';@stackargs' at the function's entry (v32cc, on every function with a compiled prologue)
+static bool reads_no_registers(int lbl) {
+    return (g_labels[lbl].node->hints & NH_STACKARGS) && abi_caller_save() && config.lang_mode != LANG_LUA;
+}
+
+static bool call_never_returns(const AsmNode *call) {
+    if (!abi_caller_save() || config.lang_mode == LANG_LUA) return false;
+    const FnHints *h = hints_fn_of_call(call);
+    return h && h->noreturn;
+}
 
 // Is Rridx live when `ret` executes: returned by the ABI, an open class's RET,
 // or read after a call by some direct caller of the class `ret` belongs to?
@@ -503,6 +574,9 @@ static int flow(AsmNode *node, const char *reg, int ridx, int depth, int stamp) 
             continue;
         }
 
+        if (g_regs_ok && !((n->lv_regs >> ridx) & 1u) && n->type != OP_HLT && n->type != OP_RET && n->type != OP_CALL &&
+            n->type != OP_JMP && n->type != OP_JT && n->type != OP_JF) continue;     // nothing to do with the register
+
         if (n->type == OP_HLT) return result;
         if (n->type == OP_RET) {
             // at the top level a RET hands the register to the caller; inside a
@@ -512,7 +586,18 @@ static int flow(AsmNode *node, const char *reg, int ridx, int depth, int stamp) 
         }
 
         if (n->type == OP_CALL) {
+            // a ';@fn F noreturn' function of the caller-save convention: its arguments are on the stack, and control
+            // does not come back, so this path reads no register any more
+            if (call_never_returns(n)) return result;
             int li = target_label(n);
+            // ';@stackargs' (v32cc): the callee reads no register. What was in one is gone after the call, by the
+            // convention, unless the callee's 'clobbers=' list leaves the register out
+            if (li >= 0 ? reads_no_registers(li) : (n->hints & NH_STACKARGS) && abi_caller_save() && n->has_dst &&
+                          n->dst_op.mode == MODE_REG && !str_case_eq(n->dst_op.reg, reg)) {
+                const FnHints *h = li >= 0 ? hints_fn_of_call(n) : NULL;
+                if (!h || !h->clobbers_parsed || ((h->clobbers >> ridx) & 1u)) return result;
+                continue;
+            }
             if (li < 0) return result | LV_LIVE;
             if (g_summary_mode) {                        // g_in so far: a bit once set stays set
                 if (g_in && ((g_in[li] >> ridx) & 1u)) return result | LV_LIVE;
@@ -556,7 +641,19 @@ static int flow(AsmNode *node, const char *reg, int ridx, int depth, int stamp) 
 
         if (n->type == OP_JMP) {
             int li = target_label(n);
-            if (li < 0) return result | LV_LIVE;
+            if (li < 0) {
+                // a switch: every label of its table can come next
+                const AsmNode *e = jump_table(n);
+                if (!e || is_register_read(n, reg)) return result | LV_LIVE;
+                for (char t[128]; (e = table_entry(e, t)) != NULL; ) {
+                    int k = find_label(t);
+                    if (g_stamp[k] == stamp) continue;
+                    g_stamp[k] = stamp;
+                    result |= flow(g_labels[k].node->next, reg, ridx, depth, stamp);
+                    if (result & LV_LIVE) return result;
+                }
+                return result;
+            }
             if (g_stamp[li] == stamp) return result;
             n = g_labels[li].node;                       // loop's n->next steps past it
             g_stamp[li] = stamp;
@@ -935,7 +1032,7 @@ static void compute_inputs(void) {
     for (int iter = 0; iter < 30; iter++) {
         bool changed = false;
         for (int i = 0; i < nl; i++) {
-            if (!g_in_ok[i]) continue;
+            if (!g_in_ok[i] || reads_no_registers(i)) continue;
             for (int r = 0; r <= 10; r++) {
                 if ((g_in[i] >> r) & 1u) continue;
                 char nm[8];

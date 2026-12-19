@@ -1,5 +1,15 @@
 # v32opt changes
 
+## 20261219-dev
+
+- Better code for v32cs (and any v32cc program with run-time checks or calls through pointers): values stay in
+  registers across a check that ends in a `noreturn` call, and the walk that asks whether a register is read later
+  no longer gives up at a call through a register (`;@stackargs`, a new mark that v32cc `20261219-dev` writes), at a
+  deep chain of calls, or at a `switch`'s jump table. See `doc/hints.md`.
+- The registers each line names are worked out once while the liveness tables are built, so the longer walks cost
+  no extra time.
+- `testing/stackargs`: new, part of `make check`.
+
 ## 20261218-dev
 
 * **A macro call is unknown code** (every level). `v32opt` has no preprocessor and does not read `%include` files,

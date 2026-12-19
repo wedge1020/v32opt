@@ -318,6 +318,13 @@ static void parse_fn_line(char *rest) {
         }
         // anything else (future attributes): ignored
     }
+    // Control never comes back from a noreturn function: nothing a caller keeps in a register is lost to the call.
+    // (Its clobbers= list, if it has one, stays as it was for the output's line.) A longjmp out of it lands after a
+    // setjmp, whose function has escapes=all and no list: no value is kept in a register there.
+    if (h->noreturn) {
+        h->clobbers = 0;
+        h->clobbers_known = config.opt_clobbers_hints;
+    }
 }
 
 // The text after ';@' on a line, or NULL. For an instruction line only a
@@ -434,6 +441,12 @@ bool hints_parse(AsmNode *head) {
             const char *e = q;
             while (*e && *e != ' ' && *e != '\t') e++;
             size_t len = (size_t)(e - q);
+            if (len == 9 && strncmp(q, "stackargs", 9) == 0 && (n->type == OP_CALL || n->type == OP_PUSH)) {
+                AsmNode *at = n;
+                if (n->type == OP_PUSH)                              // the function's entry: the mark goes to its label
+                    for (at = n->prev; at && at->type == OP_OTHER; ) at = at->prev;
+                if (at && (at == n || at->type == OP_LABEL)) { at->hints |= NH_STACKARGS; any = true; }
+            }
             if ((len == 1 && *q == 'v') || (len == 8 && strncmp(q, "volatile", 8) == 0)) {
                 n->hints |= NH_VOLATILE;
                 any = true;
@@ -606,6 +619,7 @@ static void walk_regions(AsmNode *head, bool snapshot) {
         if (snapshot) r->in |= w; else r->out |= w;
         if (!snapshot && call_target(n, nm, sizeof(nm))) {
             int t = rg_find(nm);
+            if (t >= 0 && g_rg[t].h && g_rg[t].h->noreturn) continue;   // never back: no caller sees what it writes
             if (t < 0) continue;                    // a call nobody listed reaches: the lists did not count on it
             if (r->ncalls == r->cap) {
                 int nc = r->cap ? r->cap * 2 : 8;
@@ -683,7 +697,7 @@ int clobbers_verify(AsmNode *head) {
     int grown = 0;
     for (int i = 0; i < g_fn_n; i++) {
         FnHints *h = &g_fn[i];
-        if (!h->clobbers_known || h->est == h->clobbers) continue;
+        if (!h->clobbers_known || h->noreturn || h->est == h->clobbers) continue;
         grown++;
         if (config.verbose) {
             printf("clobbers: %s may now also change", h->name);
@@ -700,7 +714,7 @@ int clobbers_verify(AsmNode *head) {
     for (AsmNode *n = head ? head->next : NULL; n; n = n->next) {
         if (n->type != OP_CALL) continue;
         const FnHints *c = hints_fn_of_call(n);
-        if (!c || !c->clobbers_known) continue;
+        if (!c || !c->clobbers_known || c->noreturn) continue;
         unsigned extra = c->est & ~c->clobbers;
         for (int r = 1; r <= 10; r++) {
             if (!((extra >> r) & 1u)) continue;
@@ -730,7 +744,7 @@ void clobbers_rewrite(AsmNode *head) {
         while (*q && *q != ' ' && *q != '\t' && k < 127) name[k++] = *q++;
         name[k] = 0;
         const FnHints *h = hints_fn(name);
-        if (!h || !h->clobbers_parsed || h->est == h->clobbers) continue;
+        if (!h || !h->clobbers_parsed || h->noreturn || h->est == h->clobbers) continue;
         const char *t = strstr(p, " clobbers=");
         if (!t) continue;
         const char *e = t + 10;

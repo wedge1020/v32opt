@@ -136,6 +136,7 @@ typedef struct AsmNode {
     bool has_src;
     int  lv_fn;                  // liveness.c only: 1 + index of the call-target label of the
                                  // function the node sits in (0: none known)
+    unsigned short lv_regs;      // liveness.c only, while it builds its tables: the registers R0..R10 the line names
     int  src_line;               // line of the input file (0: made by a pass)
     long long exec;              // times the profile says the line ran (0: not run / no profile)
     int  mark;                   // scratch flag a pass may use within one run (not preserved)

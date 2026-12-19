@@ -35,6 +35,9 @@
 #define  NH_PROMOTE_SPILL  0x100u
 // ';@v' on an instruction with no memory operand (misplaced: doc/hints.md puts it on a load or store only)
 #define  NH_VOL_NOMEM      0x200u
+// ';@stackargs': on a 'CALL Rn', the callee reads no register; on a function's first PUSH (kept here on its label),
+// the function reads no register that its caller set. Arguments are on the stack.
+#define  NH_STACKARGS      0x400u
 // 'unroll=N' / 'unroll=full': the count in the high half of AsmNode.hints (0: no request)
 #define  NH_UNROLL_SHIFT   16
 #define  NH_UNROLL_MASK    0xFFFF0000u

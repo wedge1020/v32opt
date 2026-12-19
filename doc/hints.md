@@ -27,6 +27,7 @@ Design rules:
 ;@fn __function_f noinline escapes=-5..-3  once per function, anywhere in the file
 ;@loop hot unroll=4                        before a loop's start label
         mov R0, [global_flag]   ;@v        a suffix on one instruction
+        call R0  ;@stackargs               the same, on a call through a register or a function's push BP
 ```
 
 `;@hints`, `;@fn` and `;@loop` start the line (leading blanks allowed). `;@v` is the
@@ -84,7 +85,8 @@ needs no line unless a function `X` also exists.
 | `hot` | like `inline` for the inliner; every loop in the function counts as hot (below) | the source said `hot` |
 | `cold` | never inlined (unless `alwaysinline`); every loop in the function counts as cold (below) | the source said `cold` |
 | `nonzero` | (`-L lua`) R0 is never 0 when a call to the function returns: `peephole-lua-checks` drops a zero test of the result (`IEQ Rn, 0` / `JT Rn, ...`, `JF Rn, ...` on R0 or a copy of it) | v32lua: `__malloc` and `__malloc_owned`, which go to `__oom_handler` themselves instead of returning 0 |
-| `noreturn`, `leaf`, `naked` | recorded, not used yet | |
+| `noreturn` | no register is read after a call of it, and the call adds nothing to what its caller may change: loops promote across it | it never returns; its caller's `clobbers=` list leaves out what it changes |
+| `leaf`, `naked` | recorded, not used yet | |
 
 `noinline` beats `inline`, `alwaysinline` and `hot`. A function that is both `hot` and
 `cold` is `cold` (v32cc writes only `cold`). The inliner still declines a body it
@@ -222,6 +224,26 @@ nothing that is a volatile access. `v32opt` says so once, when it reads the file
 stderr that the hint marks loads and stores only, with the input line), the instruction is still
 treated as a barrier, and the end-of-run check does not report it as an access that was removed.
 The exit status is not changed.
+
+### `;@stackargs` on an instruction
+
+A promise about registers at a call, for `abi=caller-save` files (it is ignored otherwise):
+
+* on a `call Rn`: the function called gets its arguments on the stack and reads no register but the one that
+  holds its address;
+* on the `push BP` that a function starts with: the function reads no register that its caller set.
+
+Without it the walk that asks "may this register be read later?" (`src/liveness.c`) has to assume that code it
+cannot follow reads every register, and one such call anywhere below (a system call gate, a delegate, a virtual
+method) was enough to keep the loops of all its callers in memory. With it, a call ends the life of every
+register the callee may change (its `clobbers=` list, or all of them when it has none). v32cc writes the mark on
+its own prologues and calls, not on a `naked` function or on a `call` in an `asm` block, which may pass
+anything. `testing/stackargs/run.sh` covers it.
+
+Two things need no mark. A `noreturn` function ends the walk (nothing is read after it), so a check that ends in
+such a call costs the loop around it nothing; its own arguments must be on the stack. And the dispatch of a
+`switch` (`mov Rn, TABLE` / `iadd Rn, Rx` / `mov Rn, [Rn]` / `jmp Rn` with `TABLE:` a run of `pointer LABEL` lines) is
+followed into every entry of its table, in files that have a `;@hints` header.
 
 ### More attributes on `;@fn`
 
