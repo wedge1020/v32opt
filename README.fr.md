@@ -133,13 +133,13 @@ $ sudo cmake --install .      # voir les emplacements d'installation ci-dessous
 | Plateforme | Exécutable `v32opt` | Page de manuel / documentation |
 | --- | --- | --- |
 | Linux, macOS (et autres Unix) | `/usr/local/bin/v32opt` | `/usr/local/share/man/man1/v32opt.1` |
-| Windows (MSYS2 + MinGW) | `<Program Files>\Vircon32\v32tools\v32opt.exe` | `<Program Files>\Vircon32\v32tools\docs\v32opt\` (`README.md`, `v32opt.1`) |
+| Windows (MSYS2 UCRT64) | `<Program Files>\Vircon32\v32tools\v32opt.exe` | `<Program Files>\Vircon32\v32tools\docs\v32opt\` (`README.md`, `v32opt.1`) |
 
 Sous Windows, l'optimiseur est installé dans l'arborescence d'installation
 par défaut de Vircon32, dans un répertoire `v32tools/` ; pensez donc à
 ajouter l'entrée correspondante au `PATH`. Comme pour les DevTools,
-compilez-le avec MSYS2 + MinGW (Visual C++ ne dispose pas de
-`getopt_long`) ; depuis un shell MinGW :
+compilez-le avec MSYS2 + MinGW-w64 (Visual C++ ne dispose pas de
+`getopt_long`) ; depuis un terminal UCRT64 de MSYS2 :
 
 ```bash
 $ mkdir build && cd build

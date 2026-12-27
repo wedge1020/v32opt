@@ -1,7 +1,7 @@
 .\" -*- coding: UTF-8 -*-
 .\" Traducción al español de man/v32opt.1. `make version` actualiza la
 .\" fecha y la versión de la línea .TH siguiente.
-.TH V32OPT 1 "diciembre de 2026" "v32opt 20261219-dev" "Órdenes de usuario"
+.TH V32OPT 1 "diciembre de 2026" "v32opt 20261227-dev" "Órdenes de usuario"
 .SH NOMBRE
 v32opt \- optimiza código ensamblador de Vircon32
 .SH SINOPSIS
@@ -266,6 +266,37 @@ cualquier nivel de optimización o usarse sola. La exportación refleja
 siempre la lista de instrucciones FINAL optimizada. Si falta una carpeta de la ruta, se crea. Para dibujarlo, por
 ejemplo:
 .BR "dot \-Tpng cfg.dot \-o cfg.png" .
+.TP
+.B \-g
+Conserva las marcas de fuente
+.B ;@src
+.IR FICHERO : LÍNEA
+del compilador, que se mueven con el código que describen, para que un
+depurador pueda avanzar por líneas del fuente en cualquier nivel (véase
+.BR doc/srcmarks.md ).
+Es lo predeterminado cuando la entrada tiene alguna.
+.TP
+.BR \-g0 ", " \-\-strip\-src
+Quita las marcas de fuente de la salida.
+.TP
+.B \-\-check\-src
+Tras optimizar, comprueba las marcas: en un fichero que las tiene, cada
+instrucción está cubierta por una (solo las regiones
+.B ";@src \-"
+pueden quedar sin marca) y cada función empieza con una. Un problema se
+informa en stderr, y el estado de salida es 3.
+.TP
+.B \-\-check\-vars
+Tras optimizar, comprueba los registros
+.BR ;@var :
+una variable que sigue apuntando a una posición del marco que ya no usa
+ninguna instrucción (y que ningún
+.B ;@home
+explica), llaves
+.B ;@scope
+desparejadas o un
+.B ;@home
+mal formado. Un problema se informa en stderr, y el estado de salida es 3.
 .TP
 .BI \-f nombre " / " \-fno\- nombre
 Activa o desactiva una pasada concreta por su nombre, por encima del

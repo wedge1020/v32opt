@@ -1,4 +1,4 @@
-.TH V32OPT 1 "December 2026" "v32opt 20261219-dev" "User Commands"
+.TH V32OPT 1 "December 2026" "v32opt 20261227-dev" "User Commands"
 .SH NAME
 v32opt \- optimize Vircon32 assembly code
 .SH SYNOPSIS
@@ -249,6 +249,37 @@ Graphviz DOT format. May be combined with any optimization level,
 or used alone. The export always reflects the FINAL optimized
 instruction list. A missing folder in the path is created. Render with, e.g.,
 .B dot \-Tpng cfg.dot \-o cfg.png .
+.TP
+.B \-g
+Keep the compiler's
+.B ;@src
+.IR FILE : LINE
+source markers, moved along with the code they describe, so that a
+debugger can step by source line at any level (see
+.BR doc/srcmarks.md ).
+The default when the input has any.
+.TP
+.BR \-g0 ", " \-\-strip\-src
+Remove the source markers from the output.
+.TP
+.B \-\-check\-src
+After optimization, verify the markers: in a file that has them, every
+instruction is covered by one (only
+.B ";@src \-"
+regions may be unmarked) and every function starts with one. A problem is
+reported on stderr, and the exit status is 3.
+.TP
+.B \-\-check\-vars
+After optimization, verify the
+.B ;@var
+records: a variable still pointing at a frame slot that no instruction uses
+any more (and that no
+.B ;@home
+accounts for), unbalanced
+.B ;@scope
+braces or a malformed
+.BR ;@home .
+A problem is reported on stderr, and the exit status is 3.
 .TP
 .BI \-f name " / " \-fno\- name
 Enable or disable a single pass by name, overriding the

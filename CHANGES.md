@@ -1,5 +1,13 @@
 # v32opt changes
 
+## 20261227-dev
+
+- **Docs: the manual page lacked `-g`, `-g0` / `--strip-src`, `--check-src` and `--check-vars`**, which `--help` and
+  `doc/srcmarks.md` list; `man/v32opt.1`, `.es.1` and `.fr.1` have an entry for each now (after `--dot`).
+- Docs: building on Windows names MSYS2's UCRT64 shell (README.md, README.es.md, README.fr.md), as the other v32 tools
+  do; MSYS2 is phasing out MINGW64.
+- Version 20261227-dev (`make version VERSION=20261227-dev`).
+
 ## 20261219-dev
 
 - Better code for v32cs (and any v32cc program with run-time checks or calls through pointers): values stay in

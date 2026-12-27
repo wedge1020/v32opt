@@ -1,7 +1,7 @@
 .\" -*- coding: UTF-8 -*-
 .\" Traduction française de man/v32opt.1. `make version` met à jour la
 .\" date et la version de la ligne .TH ci-dessous.
-.TH V32OPT 1 "décembre 2026" "v32opt 20261219-dev" "Commandes de l'utilisateur"
+.TH V32OPT 1 "décembre 2026" "v32opt 20261227-dev" "Commandes de l'utilisateur"
 .SH NOM
 v32opt \- optimise du code assembleur Vircon32
 .SH SYNOPSIS
@@ -265,6 +265,37 @@ suivante / saut / branchement / appel) au format DOT de Graphviz. Peut
 L'export reflète toujours la liste FINALE des instructions optimisées. Un dossier absent du chemin est créé.
 Pour le dessiner, par exemple :
 .BR "dot \-Tpng cfg.dot \-o cfg.png" .
+.TP
+.B \-g
+Conserve les marques de source
+.B ;@src
+.IR FICHIER : LIGNE
+du compilateur, déplacées avec le code qu'elles décrivent, pour qu'un
+débogueur puisse avancer ligne de source par ligne de source à tout niveau (voir
+.BR doc/srcmarks.md ).
+C'est le défaut quand l'entrée en contient.
+.TP
+.BR \-g0 ", " \-\-strip\-src
+Retire les marques de source de la sortie.
+.TP
+.B \-\-check\-src
+Après l'optimisation, vérifie les marques : dans un fichier qui en a,
+chaque instruction est couverte par une marque (seules les régions
+.B ";@src \-"
+peuvent rester sans marque) et chaque fonction commence par une. Un problème
+est signalé sur stderr, et le code de sortie est 3.
+.TP
+.B \-\-check\-vars
+Après l'optimisation, vérifie les enregistrements
+.BR ;@var " :"
+une variable qui pointe encore vers un emplacement du cadre qu'aucune
+instruction n'utilise plus (et qu'aucun
+.B ;@home
+n'explique), des accolades
+.B ;@scope
+mal appariées ou un
+.B ;@home
+mal formé. Un problème est signalé sur stderr, et le code de sortie est 3.
 .TP
 .BI \-f nom " / " \-fno\- nom
 Active ou désactive une passe précise par son nom, en passant outre le
