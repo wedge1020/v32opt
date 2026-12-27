@@ -333,6 +333,20 @@ leaves the optimizer out. Build both versions into separate cartridges (`rom.xml
 input may be hand-written assembly (the big wins come from compiler-shaped code:
 frames, loops).
 
+**Hand-written assembly with macros?** `v32opt` does not expand macros or read
+`%include` files. A line that calls a macro (`SYS3 SYS_NUMBER, 20, 0, R1`) is
+treated as code it cannot see, which may use and change every register, so the
+code around it is kept as it is (`-v` counts these lines). For the best result,
+expand the file first and optimize that:
+
+```bash
+v32as -E -P --keep-locals game.asm > gamePre.asm
+v32opt gamePre.asm -O2 -o gameOpt.asm
+```
+
+Before `20261218-dev`, `v32opt` took a macro call for a line of data, and `-O2`
+could delete the load that set up the macro's argument register.
+
 **`.local` labels (`v32cc`'s default syntax)?** `v32cc` writes labels like `.return:`
 in every function; `v32as` reads `.x` as `<last global label>__x`. `v32opt` does the
 same when it reads the file: each local label gets its scope in its name
@@ -347,6 +361,18 @@ top of each iteration, when your `v32lua` writes `var=` on the loop's hint line 
 simply not helped), and `promote-loops` keeps a loop's counter in a register across the table and runtime
 calls in its body when `v32lua` says which registers each routine changes (`-fno-promote-loops-calls`
 turns that last part off; `-fno-lua-loop-var` turns off the other).
+
+**`v32lua --int` output?** Use `-L lua` as for float output: `v32opt` reads `num=int` from the header (or, for an
+older `v32lua`, the integer defines, with a warning) and removes the integer number checks it can prove. If you
+know the program's integer arithmetic never overflows (no hashes or random generators that count on wrap-around),
+add `-fint-assume-no-tag-wrap` (off at every level) and more checks go: Breakout at `-O3` has 303 checks, 289 with
+it.
+
+**Loops over global tables?** At `-O3`, `lua-loop-version` copies a loop that indexes global tables (`t[i]` with `t`
+global): the copy checks once, before the loop, that each one holds a table (and, in `--int` output, that the counted
+loop's index range fits the array part), then runs without those checks. Same results, about 2-3% more code;
+`-fno-lua-loop-version` turns it off, and `-Os` leaves it out. Add `-d` to see which loops were copied
+(`; [DEBUG lua-loop-version] loop ... copied`).
 
 **A warning that `;@v` is on an instruction that accesses no memory?** The `;@v` hint (volatile) belongs
 on a load or a store only. `v32opt` reports a misplaced one once, when it reads the file, and carries on;

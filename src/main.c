@@ -97,7 +97,8 @@ OptConfig config = {
     .opt_peephole_lua_checks      = false,
     .opt_peephole_repeat_imm      = false,
     .opt_loop_strength            = false,
-    .opt_lua_loop_var             = false
+    .opt_lua_loop_var             = false,
+    .opt_lua_loop_version         = false
 };
 
 // Helper macro for aligned optimization output
@@ -201,7 +202,8 @@ int main(int argc, char **argv) {
             [OPT_LOOP_STRENGTH]            = config.opt_loop_strength,
             [OPT_PEEPHOLE_ABS]             = config.opt_peephole_abs,
             [OPT_LOOP_HOIST]               = config.opt_loop_hoist,
-            [OPT_LUA_LOOP_VAR]             = config.opt_lua_loop_var
+            [OPT_LUA_LOOP_VAR]             = config.opt_lua_loop_var,
+            [OPT_LUA_LOOP_VERSION]         = config.opt_lua_loop_version
         };
 
         // The Lua passes are switched on by the level whatever the mode, but
@@ -209,7 +211,7 @@ int main(int argc, char **argv) {
         // read later): list them as such instead of counting them for C.
         for (OptType t = 0; t < MAX_OPTIMIZATION_ALGORITHMS; t++) {
             if (opt_states[t]) {
-                bool lua_only = (t == OPT_PEEPHOLE_LUA_CHECKS || t == OPT_LUA_LOOP_VAR);
+                bool lua_only = (t == OPT_PEEPHOLE_LUA_CHECKS || t == OPT_LUA_LOOP_VAR || t == OPT_LUA_LOOP_VERSION);
                 if (lua_only && config.lang_mode != LANG_LUA) {
                     fprintf(stdout, "  - %s (only for Lua: -L lua)\n", opt_type_names[t]);
                     continue;
@@ -269,6 +271,15 @@ int main(int argc, char **argv) {
         if (config.verbose)
             printf("Resolved %d operand(s) to numeric %%define values.\n", resolved);
     }
+    // Macro calls (and %rep bodies): code v32opt cannot see into, so the
+    // passes treat each as reading and writing every register and memory.
+    if (config.verbose) {
+        char first[64];
+        int calls = count_macro_calls(program_ast, first, sizeof first);
+        if (calls > 0)
+            printf("%d macro call line(s) treated as unknown code (first: \"%s\"); "
+                   "expanding them first (v32as -E -P) lets v32opt optimize around them.\n", calls, first);
+    }
 
     int passes = 0;
     int total_opts = 0;
@@ -301,6 +312,11 @@ int main(int argc, char **argv) {
         //     slot form of the loop header, which promote-loops rewrites into registers.
         if (config.opt_lua_loop_var) {
             opts[OPT_LUA_LOOP_VAR] = lua_loop_var(program_ast);
+        }
+        // 1d. Loops whose table checks their entry decides get a copy without them (after lua-loop-var, which
+        //     then has had its turn at the original; peephole-lua-checks drops the copy's checks next round).
+        if (config.opt_lua_loop_version) {
+            opts[OPT_LUA_LOOP_VERSION] = lua_loop_version(program_ast);
         }
 
         // 2. Memory-to-Register Promotion

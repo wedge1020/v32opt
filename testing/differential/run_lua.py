@@ -9,6 +9,9 @@ the globals named r_* (the program's results; code addresses stored in other
 globals change with the code size) agree with the baseline's. Cycle counts (one per instruction on Vircon32) and code sizes
 are printed alongside, and a summary of the totals closes the report.
 
+V32LUA_FLAGS adds options to every v32lua run (V32LUA_FLAGS=--int: the programs in
+integer mode, baseline and variants alike).
+
 Needs v32lua, v32as and v32sim built (README.md in this directory). The
 program must not print or draw: the simulator runs it with a stub BIOS.
 genlua.py makes such programs.
@@ -24,6 +27,7 @@ V32SIM = os.environ.get('V32SIM', os.path.join(ROOT, 'v32sim', 'bin', 'v32sim'))
 V32OPT = os.environ.get('V32OPT', os.path.join(HERE, '..', '..', 'bin', 'v32opt'))
 WORK   = os.environ.get('WORK', os.path.join(HERE, 'work'))
 STRICT = bool(os.environ.get('STRICT'))
+V32LUA_FLAGS = os.environ.get('V32LUA_FLAGS', '').split()   # e.g. V32LUA_FLAGS=--int: integer-mode Lua
 MAXF   = os.environ.get('MAXF', '40')       # frames (250000 cycles each) before a run counts as timed out
 NDUMP  = 3002                               # RAM words read back
 CYC    = 3000                               # RAM words 3000/3001 receive the cycle / frame counters
@@ -63,7 +67,7 @@ def build_base(src):
     if src in _BASE: return _BASE[src]
     base = os.path.join(WORK, os.path.splitext(os.path.basename(src))[0])
     asm = base + '.base.asm'
-    r = sh([V32LUA, '-w', '--no-build-scripts', '-o', asm, src])
+    r = sh([V32LUA, '-w', '--no-build-scripts'] + V32LUA_FLAGS + ['-o', asm, src])
     _BASE[src] = (asm, None) if r.returncode == 0 else (None, 'v32lua: ' + (r.stdout + r.stderr)[:300])
     return _BASE[src]
 

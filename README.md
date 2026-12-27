@@ -379,7 +379,7 @@ liveness analysis trust the compiler's convention: a function reached only
 through `__builtin_exec` keeps just the ABI registers live at its `RET`, which is
 what leaves registers free for the promote passes. At `-O2` and up two passes are
 specific to it: `lua-loop-var` (below) and the extension of `promote-loops` across
-calls (`-fno-promote-loops-calls`). The measured effect of the Lua work is in
+calls (`-fno-promote-loops-calls`); `-O3` adds `lua-loop-version` (below). The measured effect of the Lua work is in
 [doc/lua-loops.md](doc/lua-loops.md).
 
 ### Compiler hints (`;@` comments)
@@ -426,6 +426,17 @@ Use the default C mode. Things to know:
   never  deleted by  any  pass,  and integer  `%define`  values are  seen
   through unless `-fno-resolve-defines` is given.
 
+* **Macro calls are unknown code.** `v32opt` does not expand macros or
+  read `%include` files, so it cannot see what a line like `SYS3
+  SYS_NUMBER, 20, 0, R1` does. Every pass treats such a line like a call
+  to code it cannot see: it may read and write every register and memory,
+  and it is never changed. The body of a `%rep` block is the same, and a
+  `%macro` defined in the file is left as written. `-v` counts the macro
+  calls. To let the passes see inside, expand the file first (`v32as -E -P
+  --keep-locals`), as the generated build scripts do. (Before
+  `20261218-dev` a macro call was taken for a data line, and `-O2` could
+  delete the load that set up its argument.)
+
 ### Disassembled CARTs
 
 The Vircon32 `disassemble`  tool names jump and  call targets (`_label1`,
@@ -454,8 +465,8 @@ v32opt <input.asm> [-o output.asm] [options]
 | `-O0` | **No Optimization** | Disables all optimization passes (default). |
 | `-O1` | **Local Peephole** | Enables all 17 local peephole optimizations (14 window passes, plus the liveness-driven **dead register write**, **copy cleanup** and **absolute value**); `-L lua` adds `peephole-lua-checks`, 18 in all (with v32lua 20261120-dev or later output it also drops the dead out-of-memory test after `CALL __malloc` / `__malloc_owned`). |
 | `-O2` | **Global Analysis** | Enables all `-O1` passes + **CSE**, **Dead Code Elimination (DCE)**, **Global Constant Folding**, **Frame Pointer Elimination** & **Memory-to-Register Promotion** (`promote-regs`, `promote-leaf`, `promote-loops`), and with `-L lua` **Loop Variable Reads** (`lua-loop-var`). |
-| `-O3` | **Aggressive** | Enables all `-O2` passes + **Function Inlining** + **Loop Inversion** + **Loop Unrolling** (full and partial) + **Loop Index Folding** + **Pointer Strength Reduction** (`loop-strength`) + **Loop-Invariant Code Motion** (`loop-hoist`) + **Repeated Immediates** (`peephole-repeat-imm`). |
-| `-Os` | **Space Saving** | `-O3` without the loop passes (which duplicate code, or spend a register) and without `peephole-repeat-imm` (which only cleans up after them); a placeholder for a dedicated size-focused tier. |
+| `-O3` | **Aggressive** | Enables all `-O2` passes + **Function Inlining** + **Loop Inversion** + **Loop Unrolling** (full and partial) + **Loop Index Folding** + **Pointer Strength Reduction** (`loop-strength`) + **Loop-Invariant Code Motion** (`loop-hoist`) + **Repeated Immediates** (`peephole-repeat-imm`), and with `-L lua` **Loop Copies for Global Tables** (`lua-loop-version`). |
+| `-Os` | **Space Saving** | `-O3` without the loop passes (which duplicate code, or spend a register), `lua-loop-version` (which copies loops) and `peephole-repeat-imm` (which only cleans up after them); a placeholder for a dedicated size-focused tier. |
 | `-o <file>` | **Output File** | Where to write the optimized assembly (default: `<input>Opt.asm`). |
 | `-v`, `--verbose` | **Verbose Mode** | Displays detailed pass statistics and optimization counts per iteration. |
 | `-t` | **Testing Mode** | Prints a machine-readable `pass:count` summary (plus a `total:N` line). |
@@ -1440,6 +1451,77 @@ load, nothing jumps into the loop, no address is taken, nothing is volatile, and
 is written before it is read on every way out. A loop that fails keeps its copy; so does
 the output of a v32lua that writes no `var=`. The rules are in
 [doc/hints.md](doc/hints.md).
+
+### Integer-mode number checks (`v32lua --int`)
+
+`-L lua`, `-O1` and up, part of `peephole-lua-checks`. In `v32lua --int` output
+(`;@hints ... num=int`) a value is a number when, read as a signed word, it is at
+most `0x7EFFFFFF` (`math.maxinteger`); the tags take `0x7F000000`-`0x7FFFFFFF`.
+Every arithmetic operand is checked with
+
+```vircon32
+    MOV R0, R1 / AND R0, BOXED_TESTMASK / IEQ R0, NAN_VALUE / JF R0, ok
+    ;@cold { MOV R0, R1 / CALL __arith_coerce / MOV R1, R0 ;@cold }
+ok: ...
+```
+
+The pass keeps a value range for each register, tracked frame word and global
+word, and deletes the check (and its cold block) when the range proves a
+number: an integer immediate, a value checked before, a copy, a `for` counter
+with `from=`, `to=` and `stepval=` on its hint line, the branch of an integer
+compare, or integer arithmetic whose result cannot reach the tags (`AND R1, 0xFF`,
+the sum of two small values, `IMOD` by a constant, a compare's 0 or 1). The CPU
+wraps integer arithmetic (32 bits), so a result that *could* wrap into the tags
+keeps its check: in `for i = 1, n do g = i + 1 ... end` the check of `g` stays,
+in `for i = 1, 10` it goes. A check whose cold block only coerces a value that
+was already coerced is dropped in both modes.
+
+`-fint-assume-no-tag-wrap` (off at every level) tells the pass that this
+program's integer arithmetic on numbers never leaves
+`math.mininteger`..`math.maxinteger`; results of arithmetic on numbers then
+stay numbers and more checks go (Breakout at `-O3`: 303 checks, 289 with it).
+Leave it off for a program that overflows on purpose (hashes, random number
+generators): there a wrapped value in the tag range would skip its check.
+
+Output of a v32lua older than 20261214-dev has no `num=int`; its defines
+(`BOXED_TESTMASK 0xFF000000`, `NAN_VALUE 0x7F000000`) give it away, and
+`v32opt` treats it as integer output with one warning. With `num=int`,
+`lua-loop-var` also takes integer exit tests (`IGT`, `ILT`, `IGE`, `ILE`).
+
+### Loop Copies for Global Tables (`lua-loop-version`)
+
+`-L lua`, `-O3` (`-flua-loop-version` / `-fno-lua-loop-version`; off at `-Os`).
+v32lua checks a table on every index (`t[i]`), and a global table is loaded and
+checked again on every pass of a loop, because a call or a store could have
+changed the global. When a loop reads global tables this way, the pass copies it:
+
+```vircon32
+; in front of the loop, once
+    MOV R1, [var_g] / AND R1, BOXED_DATA / IEQ R1, BOXED_TABLE / JF R1, orig  ; g holds a table
+    ; --int, counted loop with index i - 1: start >= 1 and limit - 1 < g's array capacity
+    MOV R1, [BP-c] / ILT R1, 1 / JT R1, orig
+    MOV R1, [var_g] / AND R1, BOXED_PAYLOAD / MOV R1, [R1] / AND R1, TABLE_ARRAYSIZE
+    MOV R0, [BP-l] / ISUB R0, 1 / IGE R0, R1 / JT R0, orig
+copy:  ... the loop, without the table checks of g (and its bounds test) ...
+orig:  ... the loop as it was ...
+```
+
+The copy runs when the tests pass and the original loop otherwise. Where the loop
+may change one of the words (a store to it, a call that may store to globals),
+the copy jumps into the original loop at that point, so the checks are made
+again from there. The pass refuses a loop where that could happen on its common
+path before a check has been saved, and a word whose address the program takes.
+A global whose address appears only as a number (a `%define` at its address) is
+dropped by any store through a register or through that name. The bounds test
+moves only for an index that is the counter minus a constant, with `counter=`,
+`limit=` and a positive `stepval=` on the `;@loop` line and no store to the
+limit slot in the loop; v32lua's array capacity only grows. `loop-invert` also
+turns the copies (their exit test at the bottom).
+
+Measured at `-O3` against `-O3 -fno-lua-loop-version`, same game state: ARCAVITA
+(`--int`, 4400-frame session) 22.76% to 21.75% CPU (-4.4% cycles), big colony
+34.12% to 31.94%; Breakout, 3000 frames, -3.6% cycles in `--int` and -3.8% in
+float. The code grows by about 2-3%.
 
 ### Tuning the loop passes
 

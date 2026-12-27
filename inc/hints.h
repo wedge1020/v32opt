@@ -35,6 +35,9 @@
 #define  NH_PROMOTE_SPILL  0x100u
 // ';@v' on an instruction with no memory operand (misplaced: doc/hints.md puts it on a load or store only)
 #define  NH_VOL_NOMEM      0x200u
+// ';@stackargs': on a 'CALL Rn', the callee reads no register; on a function's first PUSH (kept here on its label),
+// the function reads no register that its caller set. Arguments are on the stack.
+#define  NH_STACKARGS      0x400u
 // 'unroll=N' / 'unroll=full': the count in the high half of AsmNode.hints (0: no request)
 #define  NH_UNROLL_SHIFT   16
 #define  NH_UNROLL_MASK    0xFFFF0000u
@@ -88,11 +91,13 @@ typedef struct {
 
 const LoopFacts *hints_loop_facts (const AsmNode *loop_label);   // NULL: none (or the label was cloned)
 void           hints_loop_drop_var (const AsmNode *loop_label);  // the 'var=' fact no longer holds: forget it, and take it off the ';@loop' line
+bool           hints_loop_copy  (const AsmNode *from, AsmNode *to);  // lua-loop-version: the facts of loop `from` on its copy `to` (no var=)
 bool           node_in_cold_block (const AsmNode *);             // the node lies in a ';@cold' block
 const FnHints *hints_fn_of_call   (const AsmNode *call);         // the ';@fn' of a direct CALL's target, or NULL
 
 bool           hints_parse     (AsmNode *head);        // scan a freshly parsed program; true if any hint was seen
 bool           hints_header_lua  (void);               // the header said 'lang=lua' (v32lua output)
+bool           hints_header_int  (void);               // the header said 'num=int' (v32lua --int: integer numbers)
 bool           hints_header_seen (void);               // a valid ';@hints N' header line was read
 void           hints_free      (void);
 bool           abi_caller_save (void);                 // the calling convention in force for this run

@@ -27,6 +27,7 @@ Design rules:
 ;@fn __function_f noinline escapes=-5..-3  once per function, anywhere in the file
 ;@loop hot unroll=4                        before a loop's start label
         mov R0, [global_flag]   ;@v        a suffix on one instruction
+        call R0  ;@stackargs               the same, on a call through a register or a function's push BP
 ```
 
 `;@hints`, `;@fn` and `;@loop` start the line (leading blanks allowed). `;@v` is the
@@ -40,7 +41,7 @@ a wrong one is a compiler bug. `noinline` and the *requests* below (`inline`,
 limit, how much a loop may grow), never as a reason to skip a check of whether a
 transformation is correct, so they cannot make a program wrong.
 
-### `;@hints <version> [abi=caller-save|callee-save] [lang=lua]`
+### `;@hints <version> [abi=caller-save|callee-save] [lang=lua] [num=int]`
 
 | Part | Meaning |
 | --- | --- |
@@ -48,6 +49,7 @@ transformation is correct, so they cannot make a program wrong.
 | `abi=caller-save` | **The code follows v32cc's convention:** no register survives a `CALL`; a caller saves what it still needs; a callee may overwrite `R0`..`R10` without saving; the result is in `R0`. `v32opt` then promotes stack slots into free registers **without** adding a `PUSH`/`POP` to the function (the stock compiler's callee-save rule needs them, v32cc's does not). |
 | `abi=callee-save` | the stock compiler's convention (also what `v32opt` assumes when there is no hint) |
 | `lang=lua` | the file is v32lua output: `v32opt` runs as with `-L lua` unless `-L` is given on the command line (`-L c` wins) |
+| `num=int` | (20261214-dev) the numbers of this v32lua program are 32-bit integers (`v32lua --int`): `peephole-lua-checks` folds a counted loop's limit and step as integer immediates (`MOV R2, 10`) instead of float ones (`MOV R2, 10.0`). Without it an integer `for` loop got the step 1.0 = 0x3F800000 and ended after one pass. It also selects the integer number check (`AND R0, BOXED_TESTMASK` / `IEQ R0, NAN_VALUE`: a number is at most `0x7EFFFFFF`), which the pass removes where its value ranges prove a number (see `-fint-assume-no-tag-wrap` in USAGE.md), and lets `lua-loop-var` take integer exit tests (`IGT`...). v32lua 20261214-dev writes it; an older v32lua's `--int` output has no such line, but its defines (`BOXED_TESTMASK 0xFF000000`, `NAN_VALUE 0x7F000000`) give it away: `v32opt` then warns once and treats it as integer output |
 
 `--abi=auto|stock|caller-save` on the command line overrides the header (`-L lua`
 is always caller-save). *The compiler promises that every function in the
@@ -83,7 +85,8 @@ needs no line unless a function `X` also exists.
 | `hot` | like `inline` for the inliner; every loop in the function counts as hot (below) | the source said `hot` |
 | `cold` | never inlined (unless `alwaysinline`); every loop in the function counts as cold (below) | the source said `cold` |
 | `nonzero` | (`-L lua`) R0 is never 0 when a call to the function returns: `peephole-lua-checks` drops a zero test of the result (`IEQ Rn, 0` / `JT Rn, ...`, `JF Rn, ...` on R0 or a copy of it) | v32lua: `__malloc` and `__malloc_owned`, which go to `__oom_handler` themselves instead of returning 0 |
-| `noreturn`, `leaf`, `naked` | recorded, not used yet | |
+| `noreturn` | no register is read after a call of it, and the call adds nothing to what its caller may change: loops promote across it | it never returns; its caller's `clobbers=` list leaves out what it changes |
+| `leaf`, `naked` | recorded, not used yet | |
 
 `noinline` beats `inline`, `alwaysinline` and `hot`. A function that is both `hot` and
 `cold` is `cold` (v32cc writes only `cold`). The inliner still declines a body it
@@ -153,6 +156,11 @@ followed by `MOV [BP+v], Rk`; the counter slot is written once in the loop, by t
 from outside, no address is taken, the function has no computed jump (v32lua's closure return excepted), nothing in
 the loop is volatile; and on every way out of the loop the word is written before it is read, up to a `RET` or
 `HLT`. A loop that fails any of these keeps its copy. An older v32lua that writes no `var=` is simply not touched.
+`lua-loop-version` (`-O3`) uses `counter=`, `limit=` and `stepval=` (positive) of a `num=int` loop to make its
+bounds test once, in front of the loop copy: the counter's start must be at least the index offset and the limit
+below the array capacity plus that offset; the limit slot must not be stored to in the loop. It drops `var=` from
+the copied loop's line (`lua-loop-var` runs first and has used it by then), and both the copy and the original keep
+the other facts.
 
 A measured profile (`--profile`) that covers the loop outranks `hot` and `cold` on the
 loop and on its function; where the profile has nothing to say, the hints decide. An
@@ -216,6 +224,26 @@ nothing that is a volatile access. `v32opt` says so once, when it reads the file
 stderr that the hint marks loads and stores only, with the input line), the instruction is still
 treated as a barrier, and the end-of-run check does not report it as an access that was removed.
 The exit status is not changed.
+
+### `;@stackargs` on an instruction
+
+A promise about registers at a call, for `abi=caller-save` files (it is ignored otherwise):
+
+* on a `call Rn`: the function called gets its arguments on the stack and reads no register but the one that
+  holds its address;
+* on the `push BP` that a function starts with: the function reads no register that its caller set.
+
+Without it the walk that asks "may this register be read later?" (`src/liveness.c`) has to assume that code it
+cannot follow reads every register, and one such call anywhere below (a system call gate, a delegate, a virtual
+method) was enough to keep the loops of all its callers in memory. With it, a call ends the life of every
+register the callee may change (its `clobbers=` list, or all of them when it has none). v32cc writes the mark on
+its own prologues and calls, not on a `naked` function or on a `call` in an `asm` block, which may pass
+anything. `testing/stackargs/run.sh` covers it.
+
+Two things need no mark. A `noreturn` function ends the walk (nothing is read after it), so a check that ends in
+such a call costs the loop around it nothing; its own arguments must be on the stack. And the dispatch of a
+`switch` (`mov Rn, TABLE` / `iadd Rn, Rx` / `mov Rn, [Rn]` / `jmp Rn` with `TABLE:` a run of `pointer LABEL` lines) is
+followed into every entry of its table, in files that have a `;@hints` header.
 
 ### More attributes on `;@fn`
 
@@ -282,6 +310,8 @@ These are *not* read yet; compilers may write them and old `v32opt`s ignore them
 * `testing/vars/run.sh` — `;@var` / `;@home` after register promotion (see srcmarks.md).
 * `testing/hints/run.sh` — volatile accesses survive every optimization level; a misplaced `;@v` gives one warning.
 * `testing/lua-loop-var/run.sh` — `var=`: the loops that are rewritten, the refusals, an input without `var=`.
+* `testing/lua-loop-version/run.sh` — loop copies over global tables: the checks and bounds tests made once, the
+  cases that run the original loop, the stores that keep a loop from being copied.
 * `testing/hints/run_requests.sh` — the requests: which functions `-finline` inlines under
   `inline` / `alwaysinline` / `hot` / `cold` (and with `-finline-max=0`), how many copies of
   a loop body each `;@loop` leaves (`requests_inline.c` and `requests_loops.c` made the `.asm`

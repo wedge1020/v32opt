@@ -77,10 +77,12 @@ bool is_conditional_branch(AsmNode *node) {
 //   - Conditional branches (JT, JF)
 //   - Function calls (CALL)
 // ===================================================================
+// A macro call counts as a CALL: it may call anything (is_macro_call_node()).
 bool is_branch_or_call(AsmNode *node) {
     return is_unconditional_branch(node) ||
            is_conditional_branch(node) ||
-           (node && str_case_eq(node->mnemonic, "CALL"));
+           (node && str_case_eq(node->mnemonic, "CALL")) ||
+           is_macro_call_node(node);
 }
 
 // ===================================================================
@@ -425,7 +427,8 @@ bool apply_transfer_function(BasicBlock *block) {
         // --- CALL: Invalidate all registers ---
         // A function call may modify any register (especially R0 for return value).
         // Without interprocedural analysis, we must assume the worst.
-        if (str_case_eq(node->mnemonic, "CALL")) {
+        // A macro call (is_macro_call_node()) is code v32opt cannot see: the same.
+        if (str_case_eq(node->mnemonic, "CALL") || is_macro_call_node(node)) {
             for (int r = 0; r < 16; r++) {
                 current.regs[r] = (RegState){VAL_BOTTOM, 0};
             }
@@ -581,7 +584,7 @@ int fold_constants_cfg(ControlFlowGraph *cfg) {
 
         for (AsmNode *node = block->first_ins; node != NULL; node = node->next) {
             // --- CALL: Invalidate all registers ---
-            if (str_case_eq(node->mnemonic, "CALL")) {
+            if (str_case_eq(node->mnemonic, "CALL") || is_macro_call_node(node)) {   // or a macro call
                 for (int r = 0; r < 16; r++) {
                     current.regs[r] = (RegState){VAL_BOTTOM, 0};
                 }

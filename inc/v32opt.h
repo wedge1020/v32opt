@@ -30,11 +30,11 @@
 // shape. To release: edit the string and run `make version`, or run
 // `make version VERSION=YYYYMMDD-release` to have make edit it for you.
 // ---------------------------------------------------------------------------
-#define  VERSION                      "20261207-release"
+#define  VERSION                      "20261219-dev"
 #define  AUTHOR                       "Matthew Haas"
 #define  URL                          "https://github.com/wedge1020/v32opt"
 
-#define  MAX_OPTIMIZATION_ALGORITHMS  34
+#define  MAX_OPTIMIZATION_ALGORITHMS  35
 
 // ---------------------------------------------------------------------------
 // Optimization pass registry -- indices into opt_type_names[] and the
@@ -75,6 +75,7 @@ typedef enum
     OPT_PEEPHOLE_REPEAT_IMM,
     OPT_LOOP_STRENGTH,
     OPT_LUA_LOOP_VAR,
+    OPT_LUA_LOOP_VERSION,
     OPT_PEEPHOLE_ABS,
     OPT_LOOP_HOIST
 } OptType;
@@ -157,7 +158,10 @@ typedef struct {
     bool     opt_loop_hoist;            // loop-invariant code motion (loop_hoist.c)
     bool     opt_peephole_abs;          // abs written as a branch -> IABS (abs.c)
     bool     opt_lua_loop_var;          // -L lua: loop variable read from the counter slot (lua_checks.c)
+    bool     opt_lua_loop_version;      // -L lua: a copy of a loop whose table checks are made at its entry (lua_checks.c)
     bool     opt_peephole_lua_checks;   // -L lua: drop type checks the code proves (lua_checks.c)
+    bool     opt_int_assume_no_tag_wrap;// -L lua, v32lua --int: integer arithmetic on numbers never leaves
+                                        // [math.mininteger, math.maxinteger] (lua_checks.c; -fint-assume-no-tag-wrap)
     bool     opt_peephole_repeat_imm;   // MOV Rd, imm when Rd already holds imm (repeat_imm.c)
     bool     opt_resolve_defines;   // let passes see numeric %define values
     LangMode lang_mode;

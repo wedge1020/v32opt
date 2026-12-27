@@ -11,7 +11,9 @@ OPT=${V32OPT:-../../bin/v32opt}
 cd "$(dirname "$0")" || exit 2
 T=${TMPDIR:-/tmp}/v32opt_src.$$; mkdir -p $T
 fail=0; n=0
-for f in $(find .. -name '*.asm' -not -path '../srcmarks/*' -not -path '../vars/*' -not -name '*Opt.asm' | sort); do
+# macro-calls is left out: it defines a %macro in the file, whose body is text and not instructions to v32opt, so a
+# marker inject.py puts inside it moves to the next instruction; compiler output, the markers' source, has no %macro
+for f in $(find .. -name '*.asm' -not -path '../srcmarks/*' -not -path '../vars/*' -not -path '../macro-calls/*' -not -name '*Opt.asm' | sort); do
   b=$(echo $f | tr '/.' '__')
   python3 inject.py $f $T/$b.asm
   # the unmarked program: an input compiled with -g has ';@src' lines of its own (the new suites' v32lua

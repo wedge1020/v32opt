@@ -1,7 +1,7 @@
 .\" -*- coding: UTF-8 -*-
 .\" Traducción al español de man/v32opt.1. `make version` actualiza la
 .\" fecha y la versión de la línea .TH siguiente.
-.TH V32OPT 1 "diciembre de 2026" "v32opt 20261207-release" "Órdenes de usuario"
+.TH V32OPT 1 "diciembre de 2026" "v32opt 20261219-dev" "Órdenes de usuario"
 .SH NOMBRE
 v32opt \- optimiza código ensamblador de Vircon32
 .SH SINOPSIS
@@ -159,8 +159,12 @@ más la inserción en línea de funciones hoja triviales , la inversión de bucl
 .RI ( loop\-strength ),
 la extracción de código invariante
 .RI ( loop\-hoist )
-y la eliminación de cargas repetidas de inmediatos
-.RI ( peephole\-repeat\-imm ).
+la eliminación de cargas repetidas de inmediatos
+.RI ( peephole\-repeat\-imm )
+y, con
+.BR "\-L lua" ,
+copias de bucles sin las comprobaciones de tablas globales
+.RI ( lua\-loop\-version ).
 El nivel más
 agresivo: cambios estructurales profundos, con la mayor probabilidad de
 romper un programa.
@@ -173,6 +177,8 @@ pero sin las pasadas de bucle (inversión, desenrollado, plegado de índices,
 .IR loop\-hoist )
 y sin
 .I peephole\-repeat\-imm
+ni
+.I lua\-loop\-version
 (un marcador de posición para un nivel dedicado al tamaño).
 .RE
 .TP
@@ -206,6 +212,34 @@ línea
 .I pasada:recuento
 por cada pasada que cambió algo, y después
 .IR total : N .
+.TP
+.BR \-\-abi " abi"
+Convención de llamada de la entrada: \(dqauto\(dq (el valor por defecto: lo que
+diga la cabecera
+.B ;@hints
+de la entrada y, si no, \(dqstock\(dq), \(dqstock\(dq (callee-save, como el compilador
+estándar de Vircon32) o \(dqcaller-save\(dq (como v32cc y v32lua). Con código
+caller-save, las pasadas de promoción a registros no añaden instrucciones
+.B PUSH
+ni
+.B POP
+a las funciones que modifican. Un compilador también puede indicar la
+convención, las palabras del marco con la dirección tomada, \(dqnoinline\(dq y los
+accesos volátiles en líneas de comentario
+.BR ;@ ;
+también puede transmitir peticiones del código fuente: \(dqinline\(dq,
+\(dqalwaysinline\(dq, \(dqhot\(dq y \(dqcold\(dq en una función (el límite de tamaño de
+.BR \-finline ,
+y lo calientes que son sus bucles) y líneas
+.B ;@loop
+antes de un bucle (\(dqunroll=N\(dq, \(dqunroll=full\(dq, \(dqnounroll\(dq, \(dqhot\(dq,
+\(dqcold\(dq); véase
+.IR doc/hints.md .
+Un
+.B ;@v
+sobre una instrucción que no accede a memoria se informa una vez, al leer el
+archivo, como pista mal colocada (solo marca cargas y almacenamientos); no cambia
+nada más.
 .TP
 .BR \-L " modo" ", " \-\-langmode " modo"
 Modo de lenguaje, \(dqc\(dq (el valor por defecto) o \(dqlua\(dq (en
@@ -251,7 +285,7 @@ constant\-folding, omit\-frame\-pointers, inline, promote\-regs,
 promote\-leaf, promote\-loops, loop\-invert, loop\-unroll, loop\-index,
 loop\-strength, loop\-unroll\-partial, loop\-hoist,
 peephole\-repeat\-imm, peephole\-abs,
-peephole\-lua\-checks y lua\-loop\-var (\-L lua), promote\-loops\-calls
+peephole\-lua\-checks, lua\-loop\-var y lua\-loop\-version (\-L lua), promote\-loops\-calls
 .fi
 .RE
 .IP
@@ -327,6 +361,20 @@ Usar (por defecto) o ignorar las listas
 .B ;@fn F clobbers=
 de la entrada (los registros que una llamada puede cambiar), que permiten a
 las pasadas de promoción mantener valores en registros a través de llamadas.
+.TP
+.BR \-fint\-assume\-no\-tag\-wrap ", " \-fno\-int\-assume\-no\-tag\-wrap
+.RB ( "\-L lua" ,
+salida de
+.BR "v32lua \-\-int" ;
+desactivada en todos los niveles
+.BR \-O .)
+Supone que la aritmética entera sobre números nunca sale de
+math.mininteger..math.maxinteger, así que sus resultados siguen siendo números:
+.I peephole\-lua\-checks
+puede entonces quitar más comprobaciones de número. Sin ella, un resultado que
+pueda dar la vuelta hasta el rango de las etiquetas (0x7F000000\-0x7FFFFFFF)
+se vuelve a comprobar. Déjela desactivada en un programa que desborda a
+propósito (hashes, generadores aleatorios).
 .TP
 .BR \-fclobbers\-strict ", " \-fno\-clobbers\-strict
 Estricto: las promociones de una función usan solo registros que su lista
@@ -749,6 +797,30 @@ las escrituras de
 .BR Rd ,
 las llamadas, las directivas, las instrucciones volátiles y
 .BR MOVS / SETS / CMPS .
+.TP
+.I lua\-loop\-version
+.RB ( "\-L lua" " solamente)"
+Se copia un bucle que comprueba una tabla global en cada vuelta
+.RB ( t[i]
+con
+.B t
+global). Delante del bucle se comprueba una vez que cada una de esas palabras contiene una tabla; en la salida de
+.BR "v32lua \-\-int" ,
+para un bucle contado cuyo índice es el contador menos una constante, el rango del contador (su inicio y el
+límite, de la línea
+.BR ;@loop )
+también se prueba una vez contra la parte de array de la tabla. La copia corre sin esas comprobaciones; si una
+prueba falla, corre el bucle original. Donde el bucle puede cambiar una palabra (un almacenamiento en ella, una
+llamada que puede escribir globales), la copia sigue en el bucle original en ese punto. Se rechaza cuando eso
+ocurriría en el camino común del bucle antes de ahorrar alguna comprobación. Una global cuya dirección toma el
+programa nunca es candidata; una cuya dirección solo aparece como número (un
+.B %define
+en su dirección) se pierde con cualquier almacenamiento a través de un registro o de ese nombre.
+.B loop\-invert
+también invierte las copias. Desactivada en
+.BR \-Os ;
+.B \-fno\-lua\-loop\-version
+la desactiva. El código crece (ARCAVITA: 2,8%).
 .SS "Promoción de memoria a registros"
 Las tres pasadas de promoción
 .RI ( promote\-regs ,
@@ -866,6 +938,20 @@ terminan en
 se tratan como cabeceras de bucle en promote-loops (juzgadas sobre la
 .B __function_
 en que están).
+.B v32opt
+no expande macros ni lee los archivos
+.BR %include :
+una línea que llama a una macro es código desconocido, que puede leer y
+escribir cualquier registro y la memoria, y ninguna pasada la cambia; el
+cuerpo de un bloque
+.B %rep
+es igual, y una
+.B %macro
+definida en el archivo se deja tal como está escrita. Expande antes el
+archivo (\fBv32as \-E \-P \-\-keep\-locals\fP) para que las pasadas vean
+su interior;
+.B \-v
+cuenta las llamadas a macros.
 .TP
 .B CARTs desensamblados
 .B disassemble

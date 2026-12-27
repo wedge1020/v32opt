@@ -8,6 +8,7 @@
 static bool is_cf_boundary(AsmNode *node) {
     if (!node) return true;
     if (node->type == OP_LABEL) return true;
+    if (is_macro_call_node(node)) return true;      // unknown code: it may change any register
     if (node->type == OP_JMP || node->type == OP_JT || node->type == OP_JF ||
         node->type == OP_CALL || node->type == OP_RET || node->type == OP_HLT) return true;
     if (str_case_eq(node->mnemonic, "JMP") || str_case_eq(node->mnemonic, "JT") ||

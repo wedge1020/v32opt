@@ -141,7 +141,8 @@ monofiles:
 SIM_TESTS = peephole-dead-regs loop-strength frame-cleanup peephole-repeat-imm \
             peephole-copies-imm constant-folding-entries promote-save \
             lua-function-bounds dce-reach string-ops peephole-jumps-labels \
-            lua-loop-var liveness-trust promote-loops-calls lua-returns
+            lua-loop-var liveness-trust promote-loops-calls lua-returns lua-checks \
+            lua-loop-version
 SIBLING_V32AS  = $(abspath $(CURDIR)/../v32as/bin/v32as)
 SIBLING_V32SIM = $(abspath $(CURDIR)/../v32sim/bin/v32sim)
 TEST_V32AS  := $(or $(V32AS),$(if $(wildcard $(SIBLING_V32AS)),$(SIBLING_V32AS)),$(shell command -v v32as 2>/dev/null))
@@ -161,8 +162,10 @@ tests: bin/$(TARGET)
 	V32AS='$(TEST_V32AS)' V32SIM='$(TEST_V32SIM)' bash testing/loop-hoist/run.sh bin/$(TARGET)
 	V32AS='$(TEST_V32AS)' V32SIM='$(TEST_V32SIM)' bash testing/loop-scope/run.sh bin/$(TARGET)
 	V32AS='$(TEST_V32AS)' V32SIM='$(TEST_V32SIM)' bash testing/lea-dead/run.sh bin/$(TARGET)
+	V32AS='$(TEST_V32AS)' V32SIM='$(TEST_V32SIM)' bash testing/macro-calls/run.sh bin/$(TARGET)
 	bash testing/loop-invert/run.sh bin/$(TARGET)
 	bash testing/loop-unroll/run.sh bin/$(TARGET)
+	V32AS='$(TEST_V32AS)' V32SIM='$(TEST_V32SIM)' bash testing/stackargs/run.sh bin/$(TARGET)
 	bash testing/loop-index/run.sh bin/$(TARGET)
 	bash testing/loop-unroll-partial/run.sh bin/$(TARGET)
 	bash testing/profile-loops/run.sh bin/$(TARGET)

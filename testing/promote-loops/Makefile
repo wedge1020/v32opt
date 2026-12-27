@@ -30,22 +30,22 @@ debug: all
 #
 #$(TEST).asm: $(TEST).c
 #	@echo -n "Compiling  $(TEST).c      -> $(TEST).asm     ... "
-#	@$(COMPILER) $(DEBUG_FLAGS) -o $(TEST).asm $(TEST).c && echo "OK" || echo "FAIL"
+#	@$(COMPILER) $(DEBUG_FLAGS) -o $(TEST).asm $(TEST).c && echo "OK" || { echo "FAIL"; exit 1; }
 
 opt: $(TEST)Opt.asm
 
 $(TEST)Opt.asm: $(TEST).asm
 	@echo -n "Optimizing $(TEST).asm    -> $(TEST)Opt.asm  ... "
-	@$(OPTIMIZER) $(TEST).asm -o $(TEST)Opt.asm $(OPT_FLAGS) $(OPT_DEBUG_FLAGS) && echo "OK" || echo "FAIL"
+	@$(OPTIMIZER) $(TEST).asm -o $(TEST)Opt.asm $(OPT_FLAGS) $(OPT_DEBUG_FLAGS) && echo "OK" || { echo "FAIL"; exit 1; }
 
 # Assemble Assembly to Binary
 vbin: $(TEST).vbin
 
 $(TEST).vbin: $(TEST).asm
 	@echo -n "Assembling $(TEST).asm    -> $(TEST).vbin    ... "
-	@$(ASSEMBLER) $(ASM_DEBUG_FLAGS) -o $(TEST).vbin    $(TEST).asm && echo "OK" || echo "FAIL"
+	@$(ASSEMBLER) $(ASM_DEBUG_FLAGS) -o $(TEST).vbin    $(TEST).asm && echo "OK" || { echo "FAIL"; exit 1; }
 	@echo -n "Assembling $(TEST)Opt.asm -> $(TEST)Opt.vbin ... "
-	@$(ASSEMBLER) $(ASM_DEBUG_FLAGS) -o $(TEST)Opt.vbin $(TEST)Opt.asm && echo "OK" || echo "FAIL"
+	@$(ASSEMBLER) $(ASM_DEBUG_FLAGS) -o $(TEST)Opt.vbin $(TEST)Opt.asm && echo "OK" || { echo "FAIL"; exit 1; }
 
 # Process PNG sprite sheet to Vircon texture
 #vtex: textures/$(TEST)_sprites.vtex
@@ -58,11 +58,11 @@ v32: $(TEST).v32 $(TEST)Opt.v32
 
 $(TEST).v32: $(TEST).vbin
 	@echo -n "Packing $(TEST).vbin      -> $(TEST).v32     ... "
-	@$(PACKER) $(TEST).xml -o $(TEST).v32 && echo "OK" || echo "FAIL"
+	@$(PACKER) $(TEST).xml -o $(TEST).v32 && echo "OK" || { echo "FAIL"; exit 1; }
 
 $(TEST)Opt.v32: $(TEST)Opt.vbin
 	@echo -n "Packing $(TEST)Opt.vbin   -> $(TEST)Opt.v32  ... "
-	@$(PACKER) $(TEST)Opt.xml -o $(TEST)Opt.v32 && echo "OK" || echo "FAIL"
+	@$(PACKER) $(TEST)Opt.xml -o $(TEST)Opt.v32 && echo "OK" || { echo "FAIL"; exit 1; }
 
 report: $(TEST).v32 $(TEST)Opt.v32
 	@../run_test.sh $(TEST)
