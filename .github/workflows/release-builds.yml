@@ -133,6 +133,56 @@ jobs:
           GOT=$("$BIN" --version | head -n 1 | sed 's/.* //')
           [ "$GOT" = "${{ needs.version.outputs.version }}" ] || { echo "::error::the installed binary reports '$GOT', not '${{ needs.version.outputs.version }}'"; exit 1; }
 
+  # The same on Windows, in MSYS2 UCRT64 (the x86_64 release toolchain).
+  # cmake --install also puts beside v32opt.exe the DLLs it loads from
+  # UCRT64 (none while V32OPT_STATIC_MINGW links it -static, the default)
+  # and must put none of Windows' own: cmake/V32WindowsRuntime.cmake. The
+  # second install turns the static link off, so that path is tried too.
+  cmake-windows:
+    name: CMake Build, Test and Install (windows-latest)
+    needs: version
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2 Toolchain
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake make
+
+      - name: Configure, Build and Test
+        run: |
+          cmake -S . -B build -G "MSYS Makefiles"
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+
+      - name: Install and Check the Layout (static and dynamic)
+        run: |
+          for static in ON OFF; do
+            cmake -S . -B "build-$static" -G "MSYS Makefiles" -DV32OPT_STATIC_MINGW=$static >/dev/null
+            cmake --build "build-$static" --parallel >/dev/null
+            STAGE="$PWD/stage-$static"
+            cmake --install "build-$static" --prefix "$STAGE"
+            BIN=$(find "$STAGE" -name '${{ env.PROJECT_NAME }}.exe' -type f | head -n 1)
+            [ -n "$BIN" ] || { echo "::error::V32OPT_STATIC_MINGW=$static: no ${{ env.PROJECT_NAME }}.exe was installed"; exit 1; }
+            MAN=$(find "$STAGE" -name '${{ env.PROJECT_NAME }}.1' -type f | head -n 1)
+            [ -n "$MAN" ] || { echo "::error::V32OPT_STATIC_MINGW=$static: no manual page was installed"; exit 1; }
+            ls -l "$(dirname "$BIN")"
+            if ls "$(dirname "$BIN")" | grep -i -E '^(kernel32|kernelbase|ntdll|ucrtbase|msvcrt|user32|gdi32|advapi32|shell32|ole32|ws2_32|api-ms-|ext-ms-).*[.]dll$'; then
+              echo "::error::V32OPT_STATIC_MINGW=$static: a Windows system DLL was installed"; exit 1
+            fi
+            # run it outside MSYS2's PATH, so only the DLLs beside it count
+            GOT=$(PATH=/c/Windows/system32:/c/Windows "$BIN" --version | head -n 1 | sed 's/.* //' | tr -d '\r')
+            [ "$GOT" = "${{ needs.version.outputs.version }}" ] || { echo "::error::V32OPT_STATIC_MINGW=$static: the installed v32opt.exe reports '$GOT', not '${{ needs.version.outputs.version }}'"; exit 1; }
+            echo "V32OPT_STATIC_MINGW=$static: installed and ran"
+          done
+
   build:
     name: Build (${{ matrix.os }}-${{ matrix.arch }})
     needs: version

@@ -110,7 +110,7 @@ if(NOT V32OPT_HAVE_GETOPT_H)
     message(FATAL_ERROR
         "v32opt: <getopt.h> not found. v32opt needs a POSIX-style C "
         "library (getopt_long, strcasecmp). On Windows, build with "
-        "MSYS2 + MinGW, e.g. from a MinGW shell:\n"
+        "MSYS2, from a UCRT64 shell (CLANGARM64 on Windows on Arm):\n"
         "    cmake -G \"MSYS Makefiles\" ..")
 endif()
 
@@ -287,9 +287,21 @@ endif()
 #   DEFINE THE INSTALL PROCESS
 # ----------------------------------------------------------------------------
 
-install(TARGETS v32opt
-        RUNTIME DESTINATION "${V32OPT_INSTALL_BINDIR}"
-        COMPONENT binaries)
+# On Windows the DLLs v32opt.exe loads from the toolchain are installed
+# beside it (none while V32OPT_STATIC_MINGW links it -static, as it does by
+# default): cmake/V32WindowsRuntime.cmake. CMake does not do this when
+# cross-compiling (from Linux, say).
+if(WIN32 AND NOT CMAKE_CROSSCOMPILING)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/V32WindowsRuntime.cmake")
+    install(TARGETS v32opt
+            RUNTIME_DEPENDENCIES ${V32_WINDOWS_RUNTIME_OPTIONS}
+            RUNTIME DESTINATION "${V32OPT_INSTALL_BINDIR}"
+            COMPONENT binaries)
+else()
+    install(TARGETS v32opt
+            RUNTIME DESTINATION "${V32OPT_INSTALL_BINDIR}"
+            COMPONENT binaries)
+endif()
 
 # The helper scripts (Python 3): v32prof.py (line profiles for --profile)
 # and v32srcmark.py (source markers for the stock compiler's output).
