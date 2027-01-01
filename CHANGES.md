@@ -1,5 +1,14 @@
 # v32opt changes
 
+## 20270101-release
+
+- **`make release-build`** makes this system's release zip in `build/dist`, from a copy of the sources, and tries it out; **`make release-upload`** puts it
+  into the release on GitHub with its checksum. Scripts: `scripts/release-build.sh`, `scripts/release-upload.sh`.
+- `make archive` copies this version's release zips from `build/dist` to `../` before it cleans.
+- `scripts/stage_package.sh` lays out the release zip, for the workflow and for `make release-build`.
+- Release workflow: the macOS zips are optional. They are made by a job of its own (`make release-build`) that the release does not wait for, and join the
+  release when GitHub had a Mac; `with_macos` turns it off. When something else fails, the release is still made, as a draft whose text says what is missing.
+
 ## 20261227-dev
 
 - **Docs: the manual page lacked `-g`, `-g0` / `--strip-src`, `--check-src` and `--check-vars`**, which `--help` and

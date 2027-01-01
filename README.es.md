@@ -204,6 +204,12 @@ flujo comprueba que las páginas de manual llevan la versión actual (véase
 las compilaciones nativas pasan una prueba rápida (`--version` y
 `testing/long-lines/run.sh`).
 
+**Zips de publicación en tu propio ordenador.** `make release-build` crea el zip de publicación de este sistema, lo
+prueba y lo deja en `build/dist/`, como el flujo de trabajo de publicación; `make release-upload` lo añade a la
+versión publicada en GitHub, con su suma de comprobación (pregunta antes, y necesita `gh`). Sirve para cuando GitHub
+no tiene un Mac libre: los zips de macOS del flujo de trabajo son opcionales. En un Mac, `MAC_ARCH=x86_64` o `arm64`
+crea el del otro tipo. `make archive` también copia estos zips a `../`.
+
 Una ejecución de tipo `release` reúne los zip, junto con un
 `SHA256SUMS.txt`, en una publicación (release) de GitHub `v<VERSIÓN>`,
 cuyo texto es `.github/release-notes.md` (`@VERSION@` se sustituye por la
