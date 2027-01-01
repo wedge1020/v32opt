@@ -8,6 +8,7 @@
 - `scripts/stage_package.sh` lays out the release zip, for the workflow and for `make release-build`.
 - Release workflow: the macOS zips are optional. They are made by a job of its own (`make release-build`) that the release does not wait for, and join the
   release when GitHub had a Mac; `with_macos` turns it off. When something else fails, the release is still made, as a draft whose text says what is missing.
+- Release workflow: a push that changes the workflow while a release is being built no longer makes its last step fail (403).
 - Release workflow: the Haiku zip is made on R1/beta6. Haiku took the packages of R1/beta5 off its servers, so nothing could be installed there any more.
 
 ## 20261227-dev
