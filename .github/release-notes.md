@@ -38,7 +38,7 @@ Pick the zip for your system: `v32opt-@VERSION@-<os>-<arch>.zip`.
 | Windows | x86_64, arm64 |
 | macOS | x86_64 (Intel), arm64 (Apple silicon), once they are built: GitHub does not always have a Mac free |
 | Linux | x86_64, arm64, armv7 and armv8 (Raspberry Pi) |
-| OpenBSD, Haiku | included when their (optional) builds succeeded |
+| OpenBSD 7.9, Haiku R1/beta6 | included when their (optional) builds succeeded |
 
 Each zip unpacks straight into your `v32tools` folder (`/usr/local/Vircon32/v32tools`, or `C:\Program Files\Vircon32\v32tools` on Windows), beside v32lua and v32c++: `v32opt` at the top, `LICENSE`, and under `docs/v32opt/` the README in each language, `USAGE.md`, the technical notes (`doc/`) and the manual pages (`v32opt.1`, `v32opt.es.1`, `v32opt.fr.1`). Keep that folder on your `PATH`. Check a download against `SHA256SUMS.txt`.
 
